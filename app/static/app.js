@@ -157,7 +157,7 @@
   function switchRole(role, id) {
     state.role = role; state.userId = id || ROLES[role].id; state.conv = newConv(); state.knowledge = null;
     // A different person is now asking: they must not see the previous person's conversation.
-    state.messages = []; if ('speechSynthesis' in window) speechSynthesis.cancel();
+    state.messages = []; stopSpeaking();
     save(); renderShell(); render(); toast(`Now asking as ${ROLES[role].label}`);
   }
   function go(page, params) {
@@ -329,7 +329,8 @@
     card.append(body);
     const ev = evidenceBlock(data); if (ev) card.append(ev);
     if (!opts.bare) {
-      const speakBtn = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { if (speechSynthesis.speaking) { speechSynthesis.cancel(); } else speak(answer); } }, icon('volume', 15), 'Listen');
+      const speakBtn = h('button', { class: 'btn ghost sm', type: 'button', 'aria-pressed': 'false' }, icon('volume', 15), 'Listen');
+      speakBtn.addEventListener('click', () => { if (speech.owner === speakBtn) stopSpeaking(); else speak(speechFor(data), speakBtn); });
       card.append(h('div', { class: 'msg-actions' },
         h('button', { class: 'btn ghost sm', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(answer + ((data.sources || []).length ? '\n\nSources:\n- ' + data.sources.join('\n- ') : '')); toast('Answer and sources copied'); } catch (e) { toast('Copying is blocked in this browser.', true); } } }, icon('copy', 15), 'Copy'),
         'speechSynthesis' in window ? speakBtn : null,
@@ -337,12 +338,124 @@
     }
     return card;
   }
-  function speak(text) {
-    if (!('speechSynthesis' in window)) return;
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(String(text).replace(/₹\s?/g, 'rupees ').slice(0, 1200));
-    u.lang = 'en-IN'; u.rate = 1.02; speechSynthesis.speak(u);
+  // ---------------------------------------------------------------- read aloud (browser speech synthesis)
+  // The voice is chosen from whatever this device has installed: a female English voice, Indian English first
+  // when one exists. Names below are scoring hints only; nothing here requires a particular voice to be present.
+  const prefs = {
+    get(k, d) { try { const v = localStorage.getItem('ls.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('ls.' + k, JSON.stringify(v)); } catch (e) { /* preference lasts for this page only */ } },
+  };
+  const FEMALE_HINT = /\b(female|woman|veena|isha|neerja|heera|aditi|raveena|kajal|swara|ananya|samantha|karen|moira|tessa|martha|catherine|nicky|allison|ava|susan|victoria|fiona|serena|kate|stephanie|zira|jenny|aria|sonia|libby|hazel|emma|olivia|joanna|salli|kendra|amy|natasha|clara|emily|michelle)\b/i;
+  const MALE_HINT = /\b(male|man|rishi|ravi|prabhat|hemant|daniel|aaron|arthur|gordon|alex|tom|oliver|thomas|fred|ralph|albert|junior|eddy|reed|rocko|grandpa|david|mark|george|guy|ryan|james|brian|matthew|joey|russell|liam)\b/i;
+  const NOVELTY = /\b(bad news|good news|bahh|bells|boing|bubbles|cellos|jester|organ|superstar|trinoids|whisper|wobble|zarvox|albert|fred|junior|kathy|ralph|eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley|deranged|hysterical|pipe organ)\b/i;
+  const QUALITY = /natural|neural|premium|enhanced|siri|online|wavenet|studio/i;
+  const WELL_REGARDED = [[/google uk english female/i, 16], [/neerja|veena|isha/i, 14], [/samantha/i, 14], [/karen/i, 11], [/moira/i, 10], [/martha|serena|kate|sonia|libby/i, 8], [/tessa|catherine/i, 8], [/allison|ava|jenny|aria|zira|susan/i, 8], [/nicky/i, 6]];
+  function scoreVoice(v) {
+    const name = v.name || '', lang = (v.lang || '').replace('_', '-').toLowerCase();
+    if (!lang.startsWith('en')) return -1000;
+    let sc = 0;
+    if (NOVELTY.test(name)) sc -= 300;
+    const female = FEMALE_HINT.test(name) && !/\bmale\b/i.test(name.replace(/female/ig, ''));
+    if (female) sc += 40; else if (MALE_HINT.test(name)) sc -= 60;
+    sc += lang === 'en-in' ? 30 : lang === 'en-gb' ? 8 : (lang === 'en-au' || lang === 'en-ie' || lang === 'en-za') ? 6 : 5;
+    if (QUALITY.test(name)) sc += 25;
+    if (/^google/i.test(name)) sc += 6;
+    for (const [re, bonus] of WELL_REGARDED) if (re.test(name)) { sc += bonus; break; }
+    return sc;
   }
+  const voice = { list: [], pref: prefs.get('voice', ''), rate: Math.min(1.1, Math.max(0.8, Number(prefs.get('rate', 0.95)) || 0.95)) };
+  function rankedVoices(list = voice.list) { return list.filter(v => scoreVoice(v) > -200).sort((a, b) => scoreVoice(b) - scoreVoice(a) || a.name.localeCompare(b.name)); }
+  function pickVoice(list = voice.list, pref = voice.pref) {
+    if (!list.length) return null;
+    const chosen = pref && list.find(v => v.voiceURI === pref); if (chosen) return chosen;
+    return rankedVoices(list)[0] || list.find(v => /^en/i.test(v.lang || '')) || list.find(v => v.default) || list[0];
+  }
+  function refreshVoices() {
+    if (!('speechSynthesis' in window)) return;
+    voice.list = speechSynthesis.getVoices() || [];
+    if (current.page === 'settings' && voice.list.length && !$('#voice-select option[value]:not([value=""])')) render();
+  }
+  if ('speechSynthesis' in window) { refreshVoices(); speechSynthesis.addEventListener('voiceschanged', refreshVoices); }
+  const langName = l => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of((l || '').replace('_', '-').split('-')[1] || '') || l; } catch (e) { return l; } };
+
+  // What is said is not always what is written: amounts, claim numbers and file names are put into words a listener can follow.
+  const spell = t => String(t).split('').join(' ');
+  const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function sayNumber(n) {  // Indian reading for large amounts: 109200 -> "1 lakh 9 thousand 200"
+    n = Math.round(Number(n) || 0);
+    if (n < 100000) return n.toLocaleString('en-US');
+    const parts = []; const crore = Math.floor(n / 1e7), lakh = Math.floor((n % 1e7) / 1e5), thousand = Math.floor((n % 1e5) / 1e3), rest = n % 1000;
+    if (crore) parts.push(crore + ' crore'); if (lakh) parts.push(lakh + ' lakh'); if (thousand) parts.push(thousand + ' thousand'); if (rest) parts.push(String(rest));
+    return parts.join(' ');
+  }
+  function speakable(text) {
+    let t = String(text || '');
+    t = t.replace(/\s*(Worked out from the claims database with:|Query used:)[\s\S]*$/i, '.');            // SQL is for the screen
+    t = t.replace(/\s*\([^()]*\.(?:pdf|docx|xlsx|md|jpe?g|png|wav|csv)[^()]*\)/gi, '');                 // "(Circular_...pdf, paragraph 2)"
+    t = t.replace(/[\w-]+\.(?:pdf|docx|xlsx|md|jpe?g|png|wav|csv)\b(?:,\s*)?/gi, '');                    // bare file names
+    t = t.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m, y, mo, d) => `${Number(d)} ${MONTHS_LONG[Number(mo) - 1] || ''} ${y}`);
+    t = t.replace(/(?:₹|\bRs\.?|\bINR)\s?([\d,]+(?:\.\d+)?)/gi, (m, n) => `${sayNumber(n.replace(/,/g, ''))} rupees`);
+    t = t.replace(/\b(\d{1,2}(?:,\d{2})+,\d{3})\b/g, (m, n) => sayNumber(n.replace(/,/g, '')));           // 1,50,000 km
+    t = t.replace(/(\d+(?:\.\d+)?)\s?%/g, '$1 percent');
+    t = t.replace(/\bCL[-\s]?(\d{2})[-\s]?(\d{4})(\d{3})\b/gi, (m, a, b, c) => `C L ${a}, ${spell(b)}, ${spell(c)}`);
+    t = t.replace(/\bLS[-\s]?PC[-\s]?(\d{2})[-\s]?(\d{3})(\d{3})\b/gi, (m, a, b, c) => `L S P C ${a}, ${spell(b)}, ${spell(c)}`);
+    t = t.replace(/\bLS\/CL\/(\d{4})\/(\d+)\b/gi, (m, y, n) => `L S C L ${y} number ${Number(n)}`);
+    t = t.replace(/\b(G|ST|CU|SV|E)-(\d{2,7})\b/g, (m, a, b) => `${spell(a)} ${b.length <= 2 ? Number(b) : spell(b)}`);
+    t = t.replace(/\b(section|sections|definition|Manual|clause)\s+(\d{1,2})\.(\d{1,2})\b/gi, '$1 $2 point $3');
+    t = t.replace(/[x*]{4,}[\s*x]*?(\d{4})\b/gi, (m, d) => `ending ${spell(d)}`).replace(/\*{2,}\S*/g, 'masked');
+    t = t.replace(/day\(s\)/gi, 'days').replace(/(\d)\s?cc\b/gi, '$1 c c').replace(/(\d)\s?km\b/gi, '$1 kilometres');
+    t = t.replace(/\s=\s/g, ' equals ').replace(/×/g, ' times ').replace(/\s-\s/g, ' minus ').replace(/;/g, '.').replace(/[₹_|]/g, ' ').replace(/\s{2,}/g, ' ').replace(/\s+([.,])/g, '$1').replace(/\.{2,}/g, '.');
+    return t.trim();
+  }
+  function speechFor(data) {  // a long calculation is summarised for the ear; the steps stay on screen
+    const d = data.details || {};
+    if (d.kind === 'payable' && d.claim_no) {
+      return [`Claim ${d.claim_no} works out to ${inr(d.amount)} under wording version ${d.wording}.`,
+        d.basis === 'total_loss' ? 'It is settled as a constructive total loss: the insured value less the deductibles.' : '',
+        d.subject_to_approval ? 'This is the assessed amount under the policy terms, subject to approval. It is not a promise of payment.' : '',
+        ...(d.notes || []), 'The full calculation is on screen.'].filter(Boolean).join(' ');
+    }
+    return data.answer || '';
+  }
+  function speechChunks(text, max = 210) {  // short utterances: long ones are cut off by some browsers
+    const out = []; let cur = '';
+    for (const sentence of speakable(text).split(/(?<=[.!?])\s+/)) {
+      for (const piece of sentence.length > max ? sentence.split(/(?<=,)\s+/) : [sentence]) {
+        if (cur && (cur + ' ' + piece).length > max) { out.push(cur); cur = piece; } else cur = cur ? cur + ' ' + piece : piece;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+  const speech = { token: 0, owner: null };
+  function setOwner(btn, on) {
+    if (!btn || !btn.isConnected) return;
+    btn.setAttribute('aria-pressed', String(on));
+    btn.replaceChildren(icon(on ? 'stop' : 'volume', 15), on ? 'Stop' : (btn.dataset.idle || 'Listen'));
+  }
+  function stopSpeaking() {
+    speech.token++; if ('speechSynthesis' in window) speechSynthesis.cancel();
+    setOwner(speech.owner, false); speech.owner = null;
+  }
+  function speak(text, btn) {
+    if (!('speechSynthesis' in window)) { toast('This browser cannot read answers aloud.', true); return; }
+    stopSpeaking();
+    const chunks = speechChunks(text); if (!chunks.length) return;
+    const token = ++speech.token; const v = pickVoice();
+    speech.owner = btn || null; setOwner(btn, true);
+    const next = i => {
+      if (token !== speech.token) return;
+      if (i >= chunks.length) { setOwner(speech.owner, false); speech.owner = null; return; }
+      const u = new SpeechSynthesisUtterance(chunks[i]);
+      if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-IN';
+      u.rate = voice.rate; u.pitch = 1; u.volume = 1;
+      u.onend = () => next(i + 1);
+      u.onerror = e => { if (token === speech.token && e.error !== 'interrupted' && e.error !== 'canceled') { setOwner(speech.owner, false); speech.owner = null; } };
+      speechSynthesis.speak(u);
+    };
+    next(0);
+  }
+  window.LaneSureVoice = { pickVoice, scoreVoice, rankedVoices, speakable, speechChunks, speechFor, state: voice };  // for testing in the console
   function logAudit(question, data, origin, ms) {
     state.audit.push({ time: Date.now(), role: state.role, user: state.userId, origin, question, outcome: data.refused ? 'declined' : data.value === 'not_found' ? 'not found' : 'answered',
       value: data.value === null || data.value === undefined ? '' : String(data.value), answer: data.answer || '', sources: data.sources || [], ms });
@@ -418,7 +531,7 @@
       ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
       const submit = () => { const q = ta.value.trim(); if (!q || state.busy) return; ta.value = ''; fit(); askCopilot(q); };
       send.addEventListener('click', submit);
-      const speakToggle = h('label', { class: 'switch', title: 'Read each answer out loud' }, h('input', { type: 'checkbox', checked: state.speak ? true : null, onchange: e => { state.speak = e.target.checked; save(); if (!state.speak && 'speechSynthesis' in window) speechSynthesis.cancel(); } }), 'Read aloud');
+      const speakToggle = h('label', { class: 'switch', title: 'Read each answer out loud' }, h('input', { type: 'checkbox', checked: state.speak ? true : null, onchange: e => { state.speak = e.target.checked; save(); if (!state.speak) stopSpeaking(); } }), 'Read aloud');
       box.append(ta, h('div', { class: 'composer-row' },
         h('span', { class: 'who-chip' }, h('span', { class: 'avatar light', style: 'width:22px;height:22px;font-size:10px', text: r.short }), `Asking as ${r.label} · ${state.userId}`),
         h('span', { class: 'grow' }), speakToggle,
@@ -429,7 +542,7 @@
     composerEl.replaceChildren(box, h('div', { class: 'hint', text: 'Enter to send · Shift + Enter for a new line · Answers cite the clause that decides them' }));
   }
   function newConversation() {
-    state.conv = newConv(); state.messages = []; save(); if ('speechSynthesis' in window) speechSynthesis.cancel();
+    state.conv = newConv(); state.messages = []; save(); stopSpeaking();
     renderThread(); renderComposer(); toast('New conversation started');
   }
   async function askCopilot(question, voice) {
@@ -445,7 +558,7 @@
       const ms = performance.now() - t0;
       Object.assign(pending, { pending: false, data, ms, time: Date.now(), question });
       logAudit(question, data, 'AI Copilot', Math.round(ms));
-      if (state.speak) speak(data.answer);
+      if (state.speak) speak(speechFor(data));
     } catch (e) {
       Object.assign(pending, { type: 'error', pending: false, text: e.message, question });
       toast(e.message, true);
@@ -692,6 +805,38 @@
       : emptyState('clock', 'Nothing recorded yet', 'Ask a question in the AI Copilot or look up a claim; each request appears here with its outcome and evidence.', h('button', { class: 'btn primary', type: 'button', onclick: () => go('copilot') }, icon('spark', 16), 'Ask AI Copilot'))));
     view.append(page);
   }
+  const VOICE_SAMPLE = 'Hello, I am the LaneSure claims assistant. Claim CL-26-0004802 works out to ₹35,970, after 40% depreciation on plastic parts and a compulsory deductible of ₹1,500. A Claims Manager has the authority to approve it. That is who may approve the claim; it is not an approval.';
+  function voiceCard() {
+    const supported = 'speechSynthesis' in window;
+    const ranked = supported ? rankedVoices() : [];
+    const auto = supported ? pickVoice(voice.list, '') : null;
+    const active = supported ? pickVoice() : null;
+    const label = v => `${v.name.replace(/\s*\(English \([^)]*\)\)/, '')} · English (${langName(v.lang)})`;
+    const inUse = h('p', { class: 'muted', style: 'font-size:12.5px' });
+    const describe = () => {
+      const v = pickVoice();
+      const hasIndianFemale = ranked.some(x => /en[-_]in/i.test(x.lang) && FEMALE_HINT.test(x.name));
+      inUse.textContent = !supported ? 'This browser does not provide speech output.' : !v ? 'No voices are available yet. They can take a moment to load.'
+        : `In use: ${label(v)}, at ${voice.rate.toFixed(2)}× speed.` + (!voice.pref && !hasIndianFemale ? ' No Indian-English female voice is installed on this device, so the clearest female English voice was chosen. Any voice you add in your operating system\'s speech settings will appear in this list.' : '');
+    };
+    const select = h('select', { class: 'select', id: 'voice-select', disabled: supported && ranked.length ? null : true, onchange: e => { voice.pref = e.target.value; prefs.set('voice', voice.pref); stopSpeaking(); describe(); } },
+      h('option', { value: '', text: auto ? `Automatic (recommended): ${label(auto)}` : 'Automatic', selected: voice.pref ? null : true }),
+      ranked.map(v => h('option', { value: v.voiceURI, text: label(v), selected: voice.pref === v.voiceURI ? true : null })));
+    const rateOut = h('span', { class: 'mono tnum', text: voice.rate.toFixed(2) + '×' });
+    const rate = h('input', { type: 'range', id: 'voice-rate', min: '0.8', max: '1.1', step: '0.01', value: String(voice.rate), style: 'flex:1;accent-color:var(--accent)', 'aria-label': 'Speaking speed',
+      oninput: e => { voice.rate = Number(e.target.value); rateOut.textContent = voice.rate.toFixed(2) + '×'; prefs.set('rate', voice.rate); describe(); } });
+    const preview = h('button', { class: 'btn', type: 'button', disabled: supported ? null : true, dataset: { idle: 'Preview voice' }, 'aria-pressed': 'false' }, icon('volume', 15), 'Preview voice');
+    preview.addEventListener('click', () => { if (speech.owner === preview) stopSpeaking(); else speak(VOICE_SAMPLE, preview); });
+    describe();
+    return h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Voice' }), h('p', { text: 'How answers are read aloud on this device' }))),
+      h('div', { style: 'padding:16px 20px;display:flex;flex-direction:column;gap:14px' },
+        h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: state.speak ? true : null, onchange: e => { state.speak = e.target.checked; save(); if (!state.speak) stopSpeaking(); toast(state.speak ? 'Answers will be read aloud' : 'Read aloud is off'); } }), 'Read every Copilot answer out loud'),
+        h('div', { class: 'grid g2' }, h('div', { class: 'field' }, h('label', { for: 'voice-select', text: 'Voice' }), select),
+          h('div', { class: 'field' }, h('label', { for: 'voice-rate', text: 'Speaking speed' }), h('div', { style: 'display:flex;align-items:center;gap:10px;height:38px' }, rate, rateOut))),
+        h('div', { class: 'toolbar' }, preview, h('button', { class: 'btn ghost', type: 'button', onclick: () => { voice.pref = ''; voice.rate = 0.95; prefs.set('voice', ''); prefs.set('rate', 0.95); stopSpeaking(); render(); toast('Voice settings reset'); } }, 'Reset to recommended')),
+        inUse,
+        h('p', { class: 'muted', style: 'font-size:12.5px', text: 'Answers are spoken by this browser\'s own voices, so the choice depends on the device. Amounts, claim numbers and percentages are put into words, and file names and queries are left out. Voice input is separate: it records in the browser and is transcribed by the service (POST /listen).' })));
+  }
   function pageSettings(view) {
     const roleSel = h('select', { class: 'select', id: 'set-role' }, Object.entries(ROLES).map(([k, r]) => h('option', { value: k, text: r.label, selected: k === state.role ? true : null })));
     const idInput = h('input', { class: 'input', id: 'set-id', value: state.userId, autocomplete: 'off', spellcheck: 'false' });
@@ -703,9 +848,7 @@
           h('div', { class: 'grid g2' }, h('div', { class: 'field' }, h('label', { for: 'set-role', text: 'Role' }), roleSel), h('div', { class: 'field' }, h('label', { for: 'set-id', text: 'User ID' }), idInput)), blurb,
           h('div', { class: 'callout', style: 'margin-top:12px' }, icon('shield', 16), h('div', { text: 'Per the hackathon brief the service treats the caller as already signed in, so this stands in for the sign-in a real deployment would have. Access rules, masking and refusals are enforced by the service for whichever role is sent; this page cannot widen them.' })),
           h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn primary', type: 'submit' }, 'Apply identity')))),
-      h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('h3', { text: 'Voice' })), h('div', { style: 'padding:16px 20px;display:flex;flex-direction:column;gap:12px' },
-        h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: state.speak ? true : null, onchange: e => { state.speak = e.target.checked; save(); toast(state.speak ? 'Answers will be read aloud' : 'Read aloud is off'); } }), 'Read every Copilot answer out loud'),
-        h('p', { class: 'muted', style: 'font-size:12.5px', text: `Voice input records in the browser and is transcribed by the service (POST /listen). Speech output uses this browser's own voices${'speechSynthesis' in window ? '' : ', which this browser does not provide'}.` }))),
+      voiceCard(),
       h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('h3', { text: 'Session' })), h('div', { class: 'toolbar', style: 'padding:16px 20px' },
         h('button', { class: 'btn', type: 'button', onclick: () => { newConversation(); } }, icon('plus', 16), 'Start a new conversation'),
         h('button', { class: 'btn', type: 'button', onclick: () => { state.audit = state.audit.filter(a => !(a.role === state.role && a.user === state.userId)); save(); toast('Your session activity was cleared'); } }, 'Clear my session activity'))),
