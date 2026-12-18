@@ -55,13 +55,13 @@ def _write(path, text, model):
         pass
 
 
-def chat(system, user, max_tokens=900, chain=None, image_png=None, json_mode=False, cache=True, kind="chat"):
+def chat(system, user, max_tokens=900, chain=None, image_png=None, json_mode=False, cache=True, kind="chat", validate=None):
     """Return the model's text, or None when no model in the chain answered."""
     payload = {"s": system, "u": user, "img": hashlib.sha256(image_png).hexdigest() if image_png else None, "j": json_mode}
     path = _cache_path(kind, payload)
     if cache:
         hit = _read(path)
-        if hit is not None:
+        if hit is not None and (validate is None or validate(hit)):
             STATS["cache_hits"] += 1
             return hit
     content = user
@@ -70,9 +70,16 @@ def chat(system, user, max_tokens=900, chain=None, image_png=None, json_mode=Fal
         content = [{"type": "text", "text": user}, {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}]
     messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
     deadline = time.time() + 45  # the brief allows 60 seconds a question
+    models = list(chain or config.LLM_CHAIN)
+    strong = models[:3] if chain is None else models
+    # Prefer a strong model: if every strong model is only briefly rate-limited, wait for one rather than drop to a small model.
+    usable = [m for m in strong if m[2] == "NONE" or os.environ.get(m[2])]
+    waits = [_cooldown.get((m[0], m[1]), 0) - time.time() for m in usable]
+    if chain is None and usable and all(w > 0 for w in waits) and min(waits) <= 20:
+        time.sleep(min(waits) + 0.3)
     for attempt in range(3):
         soonest = None
-        for base_url, model, key_env in chain or config.LLM_CHAIN:
+        for base_url, model, key_env in models:
             key = os.environ.get(key_env, "")
             if key_env != "NONE" and not key:
                 continue
@@ -86,9 +93,22 @@ def chat(system, user, max_tokens=900, chain=None, image_png=None, json_mode=Fal
                 kwargs = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0}
                 if json_mode:
                     kwargs["response_format"] = {"type": "json_object"}
+                if "gemini" in model or "gpt-oss" in model:
+                    kwargs["reasoning_effort"] = "low"  # leave the token budget for the answer, not for thinking
                 STATS["calls"] += 1
-                out = _client(base_url, key).chat.completions.create(**kwargs)
+                try:
+                    out = _client(base_url, key).chat.completions.create(**kwargs)
+                except Exception as e:
+                    if "reasoning" in str(e).lower() and "reasoning_effort" in kwargs:
+                        kwargs.pop("reasoning_effort")
+                        out = _client(base_url, key).chat.completions.create(**kwargs)
+                    else:
+                        raise
                 text = out.choices[0].message.content
+                if text and text.strip() and validate is not None and not validate(text):
+                    print(f"[llm] {model} gave an unusable reply (cut off or not JSON); trying the next model")
+                    STATS["failures"] += 1
+                    continue
                 if text and text.strip():
                     _write(path, text, model)
                     STATS["by_model"] = STATS.get("by_model", {})
@@ -112,7 +132,8 @@ def chat(system, user, max_tokens=900, chain=None, image_png=None, json_mode=Fal
 
 def chat_json(system, user, **kw):
     """Ask for a JSON object and parse it leniently. Returns a dict or None."""
-    text = chat(system, user, json_mode=True, **kw)
+    need = kw.pop("need", "answer")
+    text = chat(system, user, json_mode=True, validate=lambda t: isinstance(parse_json(t), dict) and need in parse_json(t), **kw)
     if not text:
         return None
     return parse_json(text)

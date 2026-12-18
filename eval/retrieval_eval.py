@@ -32,20 +32,26 @@ def main():
         ("3. Hybrid (BM25 + embeddings, RRF), no metadata", dict(mode="hybrid", plain=True, expand=False)),
         ("4. Hybrid + metadata filter and authority", dict(mode="hybrid", expand=False)),
         ("5. Hybrid + metadata + acronym and definition expansion", dict(mode="hybrid", expand=False, rewrite=True)),
-        ("6. Full: 5 + cross-reference following (clause anywhere in the context)", dict(mode="hybrid", expand=True, rewrite=True)),
+        ("6. 5 + cross-reference following (clause anywhere in the context)", dict(mode="hybrid", expand=True, rewrite=True)),
+        ("7. Full: 6 + the question reworded into the documents' vocabulary by a small model", dict(mode="hybrid", expand=True, rewrite=True, llm=True)),
     ]
+    from engine import Engine
+    reword = Engine.search_wording
     rows, by_kind, misses = [], defaultdict(lambda: [0, 0, 0]), []
     for name, kw in setups:
         r1 = r5 = rc = 0
         for g in GOLD:
-            live, dead = index.search(g["question"], role="claims_manager", versions=cur, k=8, **kw)
+            kw2 = {k: v for k, v in kw.items() if k != "llm"}
+            if kw.get("llm"):
+                kw2["also"] = reword(None, g["question"])
+            live, dead = index.search(g["question"], role="claims_manager", versions=cur, k=8, **kw2)
             ranked = [c for c, _ in live]
             top5 = ranked[:5] if not kw.get("expand") else [c for c, w in live if w == "search"][:5]
             in1 = bool(top5[:1]) and hit(top5[0], g["gold"])
             in5 = any(hit(c, g["gold"]) for c in top5)
             inc = any(hit(c, g["gold"]) for c in ranked)
             r1 += in1; r5 += in5; rc += inc
-            if name.startswith("6"):
+            if name.startswith("7"):
                 k = by_kind[g["kind"]]
                 k[0] += 1; k[1] += in5; k[2] += inc
                 if not inc:

@@ -32,6 +32,11 @@ DEFAULT_VISION_CHAIN = (f"{G}|gemini-2.5-flash|GEMINI_API_KEY,{G}|gemini-3-flash
                         f"{G}|gemini-3.5-flash-lite|GEMINI_API_KEY,{G}|gemini-3.1-flash-lite|GEMINI_API_KEY")
 
 
+# Small, fast models for translating a question and rewriting it as a search query: a separate quota from the answer models.
+DEFAULT_FAST_CHAIN = (f"{G}|gemini-3.1-flash-lite|GEMINI_API_KEY,{G}|gemini-3.5-flash-lite|GEMINI_API_KEY,"
+                      f"{Q}|openai/gpt-oss-20b|GROQ_API_KEY,{Q}|qwen/qwen3.8-27b|GROQ_API_KEY")
+
+
 def chain(name, default):
     raw = os.environ.get(name) or default
     return [m.split("|") for m in raw.split(",") if m.count("|") == 2]
@@ -39,6 +44,7 @@ def chain(name, default):
 
 LLM_CHAIN = chain("LLM_CHAIN", DEFAULT_CHAIN)
 VISION_CHAIN = chain("VISION_CHAIN", DEFAULT_VISION_CHAIN)
+FAST_CHAIN = chain("FAST_CHAIN", DEFAULT_FAST_CHAIN)
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "whisper-large-v3")
 USE_EMBEDDINGS = os.environ.get("USE_EMBEDDINGS", "1") == "1"
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "BAAI/bge-small-en-v1.5")

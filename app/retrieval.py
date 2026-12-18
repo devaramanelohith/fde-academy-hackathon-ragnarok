@@ -157,10 +157,18 @@ class Index:
         return query + (" " + " ".join(extra) if extra else "")
 
     def search(self, query, role="claims_executive", versions=None, k=8, claim_no=None, types=None, mode="hybrid", expand=True,
-               plain=False, rewrite=True):
-        """Returns (in force, no effect). Each item is (chunk, why)."""
+               plain=False, rewrite=True, also=None):
+        """Returns (in force, no effect). Each item is (chunk, why). `also` is a second wording of the question
+        (the same question in the documents' vocabulary); the two rankings are fused."""
         q = self.rewrite(query) if rewrite else query
         ids, score = self.rank(q, mode)
+        if also:
+            ids2, score2 = self.rank(self.rewrite(also) if rewrite else also, mode)
+            for n, i in enumerate(ids2[:150]):
+                score[i] = score.get(i, 0) + score2.get(i, 1.0 / (61 + n))
+            for n, i in enumerate(ids[:150]):
+                score.setdefault(i, 1.0 / (61 + n))
+            ids = sorted(score, key=lambda i: -score[i])
         if plain:  # baseline for the evaluation: no metadata at all
             return [(self.chunks[i], "search") for i in ids if not (self.chunks[i].restricted and role != "claims_manager")][:k], []
         cands = [(self.chunks[i], score.get(i, 1.0 / (61 + n))) for n, i in enumerate(ids) if self.allowed(self.chunks[i], role, versions, claim_no, types)]

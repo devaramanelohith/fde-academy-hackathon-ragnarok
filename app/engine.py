@@ -108,6 +108,21 @@ class Engine:
                 out[m.group(1).lower()] = m.group(2).strip()
         return out
 
+    def search_wording(self, text):
+        """The same question in the vocabulary LaneSure's documents use, from a small fast model (cached). A customer says
+        'report' and 'write-off'; the wording says 'intimate' and 'constructive total loss'."""
+        if not llm.available(config.FAST_CHAIN):
+            return None
+        out = llm.chat("Rewrite the user's question as one short search query in the vocabulary of an Indian motor insurance policy wording "
+                       "and a claims desk manual. Use the formal terms: intimate / intimation (report a claim), own-damage, depreciation "
+                       "(wear and tear), compulsory or voluntary deductible (excess, fixed deduction), constructive total loss (write-off), "
+                       "Registration Certificate (RC book), Nil Depreciation (zero dep), No Claim Bonus, Insured Declared Value, towing "
+                       "(hauled, flatbed), physical survey or photo assessment, approval authority, network garage, cashless, written "
+                       "authorisation, grievance (complaint). Keep numbers, places and dates. Output only the query, no explanation.",
+                       text, max_tokens=120, chain=config.FAST_CHAIN, kind="route")
+        out = (out or "").strip().strip('"')
+        return out if 5 < len(out) < 400 else None
+
     # ------------------------------------------------------------------ entry point
     def ask(self, question, user_id="", role="customer", conversation_id=None):
         role = role if role in ("customer", "claims_executive", "claims_manager") else "customer"
@@ -129,7 +144,8 @@ class Engine:
         english = q
         if self.index.foreign_share(q) > 0.3 and llm.available():
             t = llm.chat("Translate the user's message into plain English. Keep claim numbers, policy numbers, names and insurance terms "
-                         "exactly. If it is already English, return it unchanged. Output only the translation.", q, max_tokens=300, kind="route")
+                         "exactly. If it is already English, return it unchanged. Output only the translation.", q, max_tokens=300,
+                         chain=config.FAST_CHAIN, kind="route")
             if t and len(t) < 600:
                 english = t.strip().strip('"')
         text = english
@@ -483,6 +499,36 @@ class Engine:
             if ch.doc_type == "email" and role == "customer":
                 continue
             docs.append(ch)
+        # Facts read off the claim file in code, so the answer does not hang on a model's reading of a number or a time.
+        derived, rules = {}, []
+        for d in docs:
+            if d.status != "in_force":
+                continue
+            if "field note" in d.title:
+                m = re.search(r"Odometer[^\n]*", d.text, re.I)
+                line = re.sub(r"~~.*?~~", " ", m.group(0)) if m else ""
+                n = re.search(r"(\d[\d,]{3,})", line)
+                if n and "~~" in (m.group(0) if m else "") or (n and d.read_note and "vision" in d.read_note):
+                    km = int(n.group(1).replace(",", ""))
+                    derived["odometer_reading_km_on_the_field_note"] = km
+                    derived["odometer_note"] = "the figure left standing after the struck-through one; a struck-through figure has no effect (Manual 4.8)"
+                    if self.R.odometer_limit:
+                        derived[f"odometer_exceeds_the_{self.R.odometer_limit}_km_limit_in_manual_4.6"] = km > self.R.odometer_limit
+                        rules += [self.R.manual.get("odometer_chunk"), self.R.manual.get("4.8")]
+            if d.modality in ("image", "audio", "scan_pdf") and "field note" not in d.title:
+                m = re.search(r"\b(?:at|around|about)\s+(?:around\s+|about\s+)?(\d{1,2})[:.](\d{2})\s*([ap])\.?\s?m\b", d.text, re.I)
+                if m:
+                    hour = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "p" else 0)
+                    night = hour >= self.R.night[0] or hour < self.R.night[1]
+                    derived["time_of_loss_stated_by_the_customer"] = f"{m.group(1)}:{m.group(2)} {m.group(3).lower()}m ({d.file})"
+                    derived["is_a_night_time_loss_under_manual_definition_1.16"] = night
+                    if night:
+                        rules.append(self.R.manual.get("night_chunk"))
+                        rules += [x for x in self.chunks if x.doc_type == "manual" and x.status == "in_force" and
+                                  "night-time loss" in x.text.lower() and x.key.split(".")[0].isdigit() and not x.key.startswith("1.")]
+        if derived:
+            facts["read_from_the_claim_file_in_code"] = derived
+        self._brief_rules = [r for r in rules if r is not None]
         return facts, docs
 
     def claim_rag(self, text, c, user, level):
@@ -494,7 +540,8 @@ class Engine:
             return Reply("I can't answer that kind of question right now because no language model is reachable. I can still give the status, "
                          "the payable amount, the approver and whether the claim was intimated on time.", None, ["database: claims"])
         hint = " ".join(d.text[:300] for d in docs if d.status == "in_force")[:500]
-        live, dead = self.index.search(f"{text} {c['cause'].replace('_', ' ')} {hint}", role=role, versions={w.version}, k=6)
+        live, dead = self.index.search(f"{text} {c['cause'].replace('_', ' ')} {hint}", role=role, versions={w.version}, k=6,
+                                       also=self.search_wording(text))
         # references written on the claim's own documents ("Refer as per 4.6") are followed too
         have = {x.id for x, _ in live}
         for d in docs:
@@ -503,7 +550,9 @@ class Engine:
                     if t.id not in have:
                         have.add(t.id)
                         live.append((t, f"reference on the claim file ({d.file})"))
-        live = [(d, "claim file") for d in docs if d.status == "in_force"] + live
+        have = {x.id for x, _ in live}
+        decided = [(r, "rule the claim-file facts turn on") for r in getattr(self, "_brief_rules", []) if r.id not in have]
+        live = [(d, "claim file") for d in docs if d.status == "in_force"] + decided + live
         dead = [(d, "claim file") for d in docs if d.status != "in_force"] + dead
         ctx, sources = retrieval.render(live[:22], dead[:6], config.TODAY, mask=safety.for_model(role))
         asked = []
@@ -593,7 +642,7 @@ class Engine:
         if m and f"v{m.group(1)}" in self.R.wordings:
             w = self.R.wordings[f"v{m.group(1)}"]
             note = f"The question names wording version {m.group(1)} ({w.file})."
-        live, dead = self.index.search(text, role=role, versions={w.version}, k=8)
+        live, dead = self.index.search(text, role=role, versions={w.version}, k=8, also=self.search_wording(text))
         ctx, sources = retrieval.render(live[:14], dead[:6], config.TODAY, mask=safety.for_model(role))
         user_msg = (f"PERSON ASKING: {role.replace('_', ' ')}\nQUESTION: {text}\n\nWHICH WORDING: {note}\n" +
                     (f"\nFACTS:\n{json.dumps(facts, ensure_ascii=False, indent=1)}\n" if facts else "") + f"\nSOURCES:\n{ctx}")
