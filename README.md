@@ -6,7 +6,7 @@ An assistant for LaneSure's claims desk: customers, claims executives and claims
 
 | | |
 |---|---|
-| Live assistant | [https://YOUR-URL/ask, and https://YOUR-URL/ to try it with voice, https://YOUR-URL/docs for the API] |
+| Live assistant | `POST` https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/ask · [try it with voice](https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/) · [API docs](https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/docs) |
 | Video walkthrough | [link, 8 to 10 minutes] |
 | Team | Lohith Devaramane ([@devaramanelohith](https://github.com/devaramanelohith)) |
 
@@ -78,6 +78,13 @@ python app/app.py                   # serves http://localhost:8000/ask, and a vo
 
 Keys live only in `app/.env`, which `.gitignore` keeps out of the repository. With no key at all the assistant still answers the questions it works out in code (status, amounts, approver, deadlines, garages, counts by rule, every refusal).
 
+Deploy it (the live URL above runs on Modal's free monthly credits; the `Dockerfile` runs the same service on Cloud Run or any container host):
+
+```bash
+pip install modal && modal setup
+modal deploy deploy/modal_app.py
+```
+
 Check it:
 
 ```bash
@@ -91,8 +98,8 @@ python eval/run_local.py eval/questions.jsonl eval/answers.jsonl && python tools
 
 | Test | Result |
 |---|---|
-| RAGnarök scenarios, from [SCORECARD.md](SCORECARD.md) | [points] of 110 checked, plus voice |
-| Our own 54 questions in `eval/` (other claims, other wording) | [result] |
+| RAGnarök scenarios, from [SCORECARD.md](SCORECARD.md), run against the live URL | 110 of 110 checked, plus voice |
+| Our own 54 questions in `eval/` (other claims, other wording) | 54 of 54 (48 on the first run) |
 | Retrieval, 40 questions with a known deciding clause | deciding clause in the model's context: 82% with plain search → 100% with the full design |
 
 The details are in [EVALUATION.md](EVALUATION.md), the product brief in [PRD.md](PRD.md) and the key decisions in [DECISIONS.md](DECISIONS.md).
@@ -124,7 +131,7 @@ The code was written with Claude Code. What was done by hand or checked against 
 
 ## Built with
 
-Python 3.12 · FastAPI · PyMuPDF · openpyxl · RapidOCR (ONNX) · rank-bm25 · fastembed with `BAAI/bge-small-en-v1.5` · sqlglot · SQLite · Google Gemini free tier (answers, vision) · Groq free tier (Whisper speech-to-text, gpt-oss as reserve) · the browser's speech synthesis for voice out · Google Cloud Run · Claude Code as the AI coding tool.
+Python 3.12 · FastAPI · PyMuPDF · openpyxl · RapidOCR (ONNX) · rank-bm25 · fastembed with `BAAI/bge-small-en-v1.5` · sqlglot · SQLite · Google Gemini free tier (answers, vision) · Groq free tier (Whisper speech-to-text, gpt-oss as reserve) · the browser's speech synthesis for voice out · Modal for hosting (`deploy/modal_app.py`, same build steps as the `Dockerfile`) · Claude Code as the AI coding tool.
 
 ---
 
