@@ -1,0 +1,1 @@
+{"text": "{\n  \"answer\": \"According to section 6 of the claims desk SOP, the claims desk must update the customer at least every 48 hours while a claim is open.\",\n  \"value\": \"48 hours\",\n  \"yes_no\": null,\n  \"citations\": [\n    \"S1\"\n  ],\n  \"refused\": false\n}", "model": "gemini-2.5-flash"}

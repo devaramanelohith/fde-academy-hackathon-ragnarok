@@ -140,13 +140,13 @@ class Index:
         """Chunk ids, best first."""
         q = tokens(query, drop_stop=True) or tokens(query)
         bm = self.bm25.get_scores(q)
-        order_b = np.argsort(-bm)
+        order_b = np.argsort(-np.round(bm, 4), kind="stable")  # stable: equal scores keep document order on every platform
         if mode == "bm25" or self.emb is None:
             return [int(i) for i in order_b if bm[i] > 0], {}
         qv = np.array(list(self.embedder.embed([query])), dtype=np.float32)[0]
         qv = qv / (np.linalg.norm(qv) + 1e-9)
         sim = self.emb @ qv
-        order_e = np.argsort(-sim)
+        order_e = np.argsort(-np.round(sim, 4), kind="stable")
         if mode == "embeddings":
             return [int(i) for i in order_e], {}
         score = {}
@@ -155,7 +155,7 @@ class Index:
                 score[int(i)] = score.get(int(i), 0) + 1.0 / (60 + rank)
         for rank, i in enumerate(order_e[:150]):
             score[int(i)] = score.get(int(i), 0) + 1.0 / (60 + rank)
-        return sorted(score, key=lambda i: -score[i]), score
+        return sorted(score, key=lambda i: (-round(score[i], 6), i)), score
 
     def foreign_share(self, query):
         """Share of the question's words that appear nowhere in LaneSure's documents (high for Hinglish)."""
@@ -187,12 +187,12 @@ class Index:
                 score[i] = score.get(i, 0) + score2.get(i, 1.0 / (61 + n))
             for n, i in enumerate(ids[:150]):
                 score.setdefault(i, 1.0 / (61 + n))
-            ids = sorted(score, key=lambda i: -score[i])
+            ids = sorted(score, key=lambda i: (-round(score[i], 6), i))
         if plain:  # baseline for the evaluation: no metadata at all
             return [(self.chunks[i], "search") for i in ids if not (self.chunks[i].restricted and role != "claims_manager")][:k], []
         cands = [(self.chunks[i], score.get(i, 1.0 / (61 + n))) for n, i in enumerate(ids) if self.allowed(self.chunks[i], role, versions, claim_no, types)]
         # authority: the wording outranks the manual, the manual outranks the FAQ (Manual section 2)
-        cands = sorted(cands[:80], key=lambda cs: -cs[1] * (1.0 + cs[0].authority / 150.0))
+        cands = sorted(cands[:80], key=lambda cs: (-round(cs[1] * (1.0 + cs[0].authority / 150.0), 6), cs[0].id))
         st = lambda c: self.R.status_on(c, as_of)[0]
         live = [(c, "search") for c, _ in cands if st(c) == "in_force"][:k]
         dead = [(c, "search") for c, _ in cands[:k + 8] if st(c) != "in_force"][:4]

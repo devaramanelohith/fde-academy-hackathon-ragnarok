@@ -587,7 +587,7 @@ class Engine:
                     f"SOURCES (documents on this claim's file come first):\n{ctx}")
         return self.model_reply(user_msg, sources, user, base_sources=["database: claims, policies, surveys"], question=text, must_cite=asked)
 
-    def model_reply(self, user_msg, sources, user, base_sources=(), question="", must_cite=(), status_on=None):
+    def model_reply(self, user_msg, sources, user, base_sources=(), question="", must_cite=(), status_on=None, top=None):
         st = (lambda c: status_on(c)[0]) if status_on else (lambda c: c.status)
         out = llm.chat_json(SYSTEM.format(today=fmt_date(config.TODAY)), user_msg, max_tokens=3000, kind="answer")
         if not out or not isinstance(out.get("answer"), str):
@@ -619,6 +619,11 @@ class Engine:
         for ch in must_cite:
             if ch not in cited:
                 cited.append(ch)
+        # The clause retrieval ranked first is cited too when it is a contract or manual clause: the answer was read
+        # against it, and models sometimes cite the general rule and leave out the specific clause that decides.
+        if top is not None and top not in cited and top.authority >= 80 and st(top) == "in_force" and out.get("value") != "not_found" \
+                and not out.get("refused"):
+            cited.append(top)
         live = sorted([c for c in cited if st(c) == "in_force" and c.authority > 20], key=lambda c: (-(c.doc_type == "claim_file"), 0))
         informal = [c for c in cited if st(c) == "in_force" and c.authority <= 20]
         dead = [c for c in cited if st(c) != "in_force"]
@@ -649,7 +654,18 @@ class Engine:
                 value = "yes"
             elif value in (0, False, "false", "False"):
                 value = "no"
-        return Reply(answer, value, srcs + list(base_sources), bool(out.get("refused")))
+        refused = bool(out.get("refused"))
+        if refused:
+            # A model may decline a question that IS about LaneSure's cover but that the documents do not address
+            # (a hospitalisation rule, say). That is "not in LaneSure's data", not a refusal. A refusal stays a refusal
+            # when it is about legal advice or changing something, or when the question is not about insurance at all.
+            on_topic = re.search(r"lanesure|polic|insur|claim|cover|deductible|depreciat|premium|garage|wording|add-?on|survey|bonus|"
+                                 r"\bidv\b|towing|circular|endorsement", question, re.I)
+            hard = safety.LEGAL.search(question) or safety.ACTION.search(question) or safety.COMPARE.search(question) or \
+                re.search(r"legal|court|lawyer|approve|change|update|delete|modify|compare|instruction", answer, re.I)
+            if on_topic and not hard:
+                refused, value = False, "not_found"
+        return Reply(answer, value, srcs + list(base_sources), refused)
 
     # ------------------------------------------------------------------ documents only
     def document_question(self, text, user, wording=None, facts=None, base_sources=(), reworded=None):
@@ -688,7 +704,8 @@ class Engine:
         user_msg = (f"PERSON ASKING: {role.replace('_', ' ')}\nQUESTION: {text}\n\nWHICH WORDING: {note}\n" +
                     (f"\nFACTS:\n{json.dumps(facts, ensure_ascii=False, indent=1)}\n" if facts else "") + f"\nSOURCES:\n{ctx}")
         reply = self.model_reply(user_msg, sources, user, base_sources=base_sources, question=text,
-                                 status_on=(lambda c: self.R.status_on(c, as_of)) if as_of else None)
+                                 status_on=(lambda c: self.R.status_on(c, as_of)) if as_of else None,
+                                 top=next((c for c, why in live if why == "search"), None))
         if reply["value"] == "not_found" and reworded is None:
             # Nothing found. Before saying so, search once more with the question put into the documents' vocabulary by a
             # small model; ask again only if that brings clauses the first search did not.

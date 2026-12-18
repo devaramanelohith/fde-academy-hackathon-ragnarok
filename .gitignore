@@ -13,5 +13,3 @@ venv/
 .DS_Store
 answers.jsonl
 
-# The embedding cache is rebuilt at start-up (and at image build time)
-app/cache/emb/
