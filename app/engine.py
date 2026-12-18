@@ -26,7 +26,7 @@ import safety
 from calc import rupees
 from ingest import fmt_date
 
-CLAIM_Q = re.compile(r"\bCL[-\s]*(\d{2})[-\s]*(\d{7})\b", re.I)
+CLAIM_Q = re.compile(r"(?<![A-Za-z])CL[-\s]*(\d{2})[-\s]*(\d{7})(?!\d)", re.I)
 POLICY_Q = re.compile(r"\bLS[-\s]*PC[-\s]*(\d{2})[-\s]*(\d{6})\b", re.I)
 GARAGE_Q = re.compile(r"\bG[-\s]?(\d{3})\b")
 DOC_WORDS = re.compile(r"\b(letter|authori[sz]ation|fax|chat|message|screenshot|recording|recorded|call|field note|note|scan|scanned|"

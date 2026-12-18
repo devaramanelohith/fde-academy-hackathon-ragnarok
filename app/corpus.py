@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import config
 from ingest import Doc, all_dates, clean, fmt_date, parse_date
 
-CLAIM_RE = re.compile(r"\bCL[-\s]*(\d{2})[-\s]*(\d{7})\b")
+CLAIM_RE = re.compile(r"CL[-\s]*(\d{2})[-\s]*(\d{7})(?!\d)")  # no word boundary: OCR text runs words together ("claimCL-26-...")
 GARAGE_RE = re.compile(r"\bG-\d{3}\b")
 POLICY_RE = re.compile(r"LS-PC-\d{2}-\d{6}")
 CIRC_RE = re.compile(r"LS[/-]CL[/-](\d{4})[/-](\d{1,3})")
