@@ -174,6 +174,24 @@ class Registers:
                 best = w
         return best or (min(self.wordings.values(), key=lambda w: w.effective_from or dt.date.min) if self.wordings else None)
 
+    def governing_basis(self, start_date):
+        """Why a wording governs a policy, in words, with the clauses that say so.
+        Clause A1 of a wording says which policies it applies to, by their start date. Where a newer wording has been
+        issued since, that newer wording's clause A2 is what keeps an earlier policy on its own wording until it expires."""
+        if isinstance(start_date, str):
+            start_date = dt.date.fromisoformat(start_date[:10])
+        w = self.wording_for(start_date)
+        text = f"clause A1 of version {w.version[1:]} applies that wording to policies starting on or after {fmt_date(w.effective_from)}"
+        cites = [w.cite("A1")]
+        later = sorted((x for x in self.wordings.values() if x.effective_from and x.effective_from > start_date
+                        and x.effective_from <= config.TODAY), key=lambda x: x.effective_from)
+        if later:
+            n = later[0]
+            text += (f", and clause A2 of version {n.version[1:]} keeps a policy that started before {fmt_date(n.effective_from)} "
+                     "on its own wording until it expires")
+            cites.append(n.cite("A2"))
+        return text, cites
+
     def current_wording(self, today=None):
         return self.wording_for(today or config.TODAY)
 

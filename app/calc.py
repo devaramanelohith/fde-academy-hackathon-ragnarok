@@ -48,11 +48,13 @@ def payable(R, claim_no):
         if s and s not in cites:
             cites.append(s)
 
+    basis, basis_cites = R.governing_basis(p["start_date"])
     recorded = str(p.get("wording_version") or "").lower().lstrip("v")
     if recorded and recorded != w.version.lstrip("v"):
         notes.append(f"The policy record says wording version {recorded}, but the policy started on {p['start_date']}, "
-                     f"so version {w.version[1:]} governs (clause A2). The start date is followed.")
-    cite(w.cite("A2"))
+                     f"so version {w.version[1:]} governs ({basis}). The start date is followed.")
+    for b_ in basis_cites:
+        cite(b_)
 
     # Nil Depreciation: the first N claims intimated in the policy year, rejected claims not counted (add-on clause N3).
     nil_dep, nil_reason = False, ""
@@ -152,4 +154,4 @@ def payable(R, claim_no):
                      f"{rupees(amount)}. The rules and the record disagree; a manager should review it.")
     return {"amount": int(amount), "total_loss": total_loss, "wording": w, "version": w.version, "age_months": age, "addons": sorted(addons),
             "steps": steps, "notes": notes, "cites": cites, "claim": c, "policy": p, "gross": gross, "compulsory": compulsory,
-            "voluntary": voluntary, "nil_dep": nil_dep, "recorded": recorded_amt}
+            "voluntary": voluntary, "nil_dep": nil_dep, "recorded": recorded_amt, "basis": basis}

@@ -331,7 +331,7 @@ class Engine:
         amount = r["amount"]
         role = user["role"]
         head = (f"Claim {c['claim_no']} works out to {rupees(amount)} under wording version {w.version[1:]} "
-                f"(the policy started on {fmt_date(dt.date.fromisoformat(r['policy']['start_date']))}, so that version governs it, clause A2).")
+                f"(the policy started on {fmt_date(dt.date.fromisoformat(r['policy']['start_date']))}: {r['basis']}).")
         if r["total_loss"]:
             head = (f"Claim {c['claim_no']} is a constructive total loss, so LaneSure pays {rupees(amount)}: the insured value less the "
                     f"deductibles, under wording version {w.version[1:]} clause C7.")

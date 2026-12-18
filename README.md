@@ -128,6 +128,7 @@ The code was written with Claude Code. What was done by hand or checked against 
 - **The calculator was verified against records, not against the scenarios.** It reproduces all 815 approved amounts in the claims table to the rupee.
 - **The scanned circular was read by eye.** Circular 44's image says ₹1,00,000 where its text layer says ₹1,60,000; ingestion now detects that mismatch on its own.
 - **Model IDs were checked against each provider's live model list**, not taken from memory.
+- **A citation was corrected after a manual check of an answer against the wording.** The payable answer said the wording version was decided by "clause A2". Reading the PDF showed that clause A1 is what applies a wording to policies by their start date, and that A2 of the *next* version is what keeps an earlier policy on its own wording. The handler now cites both, each for what it says.
 
 ## Built with
 
