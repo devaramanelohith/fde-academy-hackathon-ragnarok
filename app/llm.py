@@ -41,7 +41,12 @@ def _cache_path(kind, payload):
 def _read(path):
     if os.path.exists(path):
         try:
-            return json.load(open(path, encoding="utf-8"))["text"]
+            text = json.load(open(path, encoding="utf-8"))["text"]
+            try:
+                os.utime(path)  # mark as used, so unused entries can be pruned
+            except OSError:
+                pass
+            return text
         except Exception:
             return None
     return None

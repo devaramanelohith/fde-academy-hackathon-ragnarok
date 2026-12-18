@@ -1,0 +1,1 @@
+{"text": "SELECT COUNT(*) FROM claims WHERE loss_city = 'Pune' AND status = 'settled';", "model": "openai/gpt-oss-120b"}

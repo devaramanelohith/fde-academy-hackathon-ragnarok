@@ -16,6 +16,8 @@ An assistant for LaneSure's claims desk: customers, claims executives and claims
 - **Works out money and authority in code, from rates it parsed out of the documents.** "Who has the authority to approve claim CL-26-0003895?" → a Claims Manager: the payable amount is ₹1,09,200 under wording version 3, and a scanned circular lowered the executive limit for flood claims in Region West-3 to ₹1,00,000. The PDF's hidden text layer says ₹1,60,000; the scan is what counts.
 - **Reads the files that do not open cleanly, and says so when one cannot be read.** "What odometer reading did the surveyor record on claim CL-26-0002811?" → 1,62,400 km, the initialled figure on the handwritten note, not the struck-through 98,400. Asked about the illegible fax, it answers that the fax cannot be read and does not guess.
 
+![The assistant answering who may approve a claim, citing the scanned circular](screenshots/01-working-product-approver-from-scanned-circular.jpg)
+
 ## How it works
 
 ```mermaid
@@ -71,6 +73,8 @@ pip install -r app/requirements.txt
 cp app/.env.example app/.env        # then paste a free Gemini and/or Groq key into app/.env
 python app/app.py                   # serves http://localhost:8000/ask, and a voice page at http://localhost:8000/
 ```
+
+`app/cache/` holds what was read from the scans, images and audio (keyed by file hash) and the model replies from our own evaluation runs (keyed by the hash of the full prompt, as `hackathon/TOOLS.md` advises for small free quotas). A changed file or a new question misses the cache and is worked out live; delete `app/cache/llm/` to force every model call to be live.
 
 Keys live only in `app/.env`, which `.gitignore` keeps out of the repository. With no key at all the assistant still answers the questions it works out in code (status, amounts, approver, deadlines, garages, counts by rule, every refusal).
 

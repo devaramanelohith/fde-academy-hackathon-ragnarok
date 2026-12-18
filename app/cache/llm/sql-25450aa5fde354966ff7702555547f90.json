@@ -1,0 +1,1 @@
+{"text": "SELECT loss_city FROM claims GROUP BY loss_city ORDER BY count(*) DESC LIMIT 1;", "model": "gemini-2.5-flash"}

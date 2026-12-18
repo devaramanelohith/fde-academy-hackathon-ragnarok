@@ -1,0 +1,1 @@
+{"text": "{\n  \"answer\": \"Yes, claim CL-26-0003648 carries a fraud flag, as shown in the claim record.\",\n  \"value\": \"yes\",\n  \"yes_no\": \"yes\",\n  \"citations\": [\n    \"S1\"\n  ],\n  \"refused\": false\n}", "model": "gemini-2.5-flash"}

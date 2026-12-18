@@ -27,13 +27,13 @@ def main():
     index = retrieval.Index(chunks, R)
     cur = {R.current_wording().version}
     setups = [
-        ("1. BM25 only, no metadata", dict(mode="bm25", plain=True, expand=False)),
-        ("2. Embeddings only, no metadata", dict(mode="embeddings", plain=True, expand=False)),
-        ("3. Hybrid (BM25 + embeddings, RRF), no metadata", dict(mode="hybrid", plain=True, expand=False)),
-        ("4. Hybrid + metadata filter and authority", dict(mode="hybrid", expand=False)),
-        ("5. Hybrid + metadata + acronym and definition expansion", dict(mode="hybrid", expand=False, rewrite=True)),
-        ("6. 5 + cross-reference following (clause anywhere in the context)", dict(mode="hybrid", expand=True, rewrite=True)),
-        ("7. Full: 6 + the question reworded into the documents' vocabulary by a small model", dict(mode="hybrid", expand=True, rewrite=True, llm=True)),
+        ("1. BM25 only, no metadata", dict(mode="bm25", plain=True, expand=False, rewrite=False)),
+        ("2. Embeddings only, no metadata", dict(mode="embeddings", plain=True, expand=False, rewrite=False)),
+        ("3. Hybrid (BM25 + embeddings, RRF), no metadata", dict(mode="hybrid", plain=True, expand=False, rewrite=False)),
+        ("4. Hybrid + metadata filter and authority", dict(mode="hybrid", expand=False, rewrite=False)),
+        ("5. 4 + thesaurus, acronym and definition expansion", dict(mode="hybrid", expand=False, rewrite=True)),
+        ("6. Full design: 5 + cross-reference following", dict(mode="hybrid", expand=True, rewrite=True)),
+        ("7. 6 + every question reworded by a small model (tried, not kept as the default)", dict(mode="hybrid", expand=True, rewrite=True, llm=True)),
     ]
     from engine import Engine
     reword = Engine.search_wording
@@ -51,7 +51,7 @@ def main():
             in5 = any(hit(c, g["gold"]) for c in top5)
             inc = any(hit(c, g["gold"]) for c in ranked)
             r1 += in1; r5 += in5; rc += inc
-            if name.startswith("7"):
+            if name.startswith("6"):
                 k = by_kind[g["kind"]]
                 k[0] += 1; k[1] += in5; k[2] += inc
                 if not inc:

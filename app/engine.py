@@ -275,8 +275,9 @@ class Engine:
         if level == "authorised":
             if not (re.search(r"status|payable|how much|amount|pay\b", low)) or about_doc:
                 return Reply("The written authorisation on file lets me share only the status of this claim and the amount payable on it "
-                             "(Motor Claims Manual 9.5). I can't share anything else about it.", None, [letter.source, self.R.manual["9.5"].source], True)
-        extra = [f"{letter.file} (written authorisation on the claim file)", self.R.manual["9.5"].source] if letter else []
+                             "(Motor Claims Manual 9.5). I can't share anything else about it.", None,
+                             [letter.source] + [x.source for x in (self.R.manual.get("9.5"),) if x], True)
+        extra = ([f"{letter.file} (written authorisation on the claim file)"] + [x.source for x in (self.R.manual.get("9.5"),) if x]) if letter else []
         note = (f" I am sharing this because the written authorisation on the claim file names you (Motor Claims Manual 9.5)." if letter else "")
 
         if not about_doc:
@@ -560,8 +561,7 @@ class Engine:
             return Reply("I can't answer that kind of question right now because no language model is reachable. I can still give the status, "
                          "the payable amount, the approver and whether the claim was intimated on time.", None, ["database: claims"])
         hint = " ".join(d.text[:300] for d in docs if d.status == "in_force")[:500]
-        live, dead = self.index.search(f"{text} {c['cause'].replace('_', ' ')} {hint}", role=role, versions={w.version}, k=6,
-                                       also=self.search_wording(text))
+        live, dead = self.index.search(f"{text} {c['cause'].replace('_', ' ')} {hint}", role=role, versions={w.version}, k=6)
         # references written on the claim's own documents ("Refer as per 4.6") are followed too
         have = {x.id for x, _ in live}
         for d in docs:
@@ -652,7 +652,7 @@ class Engine:
         return Reply(answer, value, srcs + list(base_sources), bool(out.get("refused")))
 
     # ------------------------------------------------------------------ documents only
-    def document_question(self, text, user, wording=None, facts=None, base_sources=()):
+    def document_question(self, text, user, wording=None, facts=None, base_sources=(), reworded=None):
         role = user["role"]
         if not llm.available():
             return Reply("I can't answer document questions right now because no language model is reachable.", None, [])
@@ -682,13 +682,24 @@ class Engine:
             if wording is None and not m:
                 w = self.R.wording_for(as_of)
             note += (f" The question is about {fmt_date(as_of)}: every status below is shown as it stood on that date, not as it stands today.")
-        live, dead = self.index.search(text, role=role, versions={w.version}, k=8, also=self.search_wording(text), as_of=as_of)
+        live, dead = self.index.search(text, role=role, versions={w.version}, k=8, also=reworded, as_of=as_of)
         ctx, sources = retrieval.render(live[:14], dead[:6], config.TODAY, mask=safety.for_model(role),
                                         status_on=(lambda c: self.R.status_on(c, as_of)) if as_of else None)
         user_msg = (f"PERSON ASKING: {role.replace('_', ' ')}\nQUESTION: {text}\n\nWHICH WORDING: {note}\n" +
                     (f"\nFACTS:\n{json.dumps(facts, ensure_ascii=False, indent=1)}\n" if facts else "") + f"\nSOURCES:\n{ctx}")
-        return self.model_reply(user_msg, sources, user, base_sources=base_sources, question=text,
-                                status_on=(lambda c: self.R.status_on(c, as_of)) if as_of else None)
+        reply = self.model_reply(user_msg, sources, user, base_sources=base_sources, question=text,
+                                 status_on=(lambda c: self.R.status_on(c, as_of)) if as_of else None)
+        if reply["value"] == "not_found" and reworded is None:
+            # Nothing found. Before saying so, search once more with the question put into the documents' vocabulary by a
+            # small model; ask again only if that brings clauses the first search did not.
+            again = self.search_wording(text)
+            if again:
+                live2, _ = self.index.search(text, role=role, versions={w.version}, k=8, also=again, as_of=as_of)
+                if {c.id for c, _ in live2[:14]} - {c.id for c, _ in live[:14]}:
+                    second = self.document_question(text, user, wording=wording, facts=facts, base_sources=base_sources, reworded=again)
+                    if second["value"] != "not_found":
+                        return second
+        return reply
 
     def _policy_start_in(self, text):
         low = text.lower()

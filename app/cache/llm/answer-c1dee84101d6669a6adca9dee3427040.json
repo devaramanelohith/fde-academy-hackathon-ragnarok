@@ -1,0 +1,1 @@
+{"text": "{\"answer\":\"Yes, claim CL-26-0002811 must be referred to a Claims Manager before it is assessed, as required by section 4.6 of the Motor Claims Manual because the odometer exceeds 150,000 km and the circular confirms that section 4.6 still applies.\",\"value\":\"yes\",\"yes_no\":\"yes\",\"citations\":[\"S2\",\"S5\"],\"refused\":false}", "model": "openai/gpt-oss-120b"}

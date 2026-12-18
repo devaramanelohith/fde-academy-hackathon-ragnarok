@@ -13,9 +13,5 @@ venv/
 .DS_Store
 answers.jsonl
 
-# Cached model replies to questions stay local; cached readings of scans and audio are committed
-app/cache/llm/chat-*
-app/cache/llm/sql-*
-app/cache/llm/route-*
-app/cache/llm/answer-*
+# The embedding cache is rebuilt at start-up (and at image build time)
 app/cache/emb/

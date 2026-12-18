@@ -1,0 +1,1 @@
+{"text": "SELECT count(*) FROM claims WHERE status = 'rejected'", "model": "gemini-2.5-flash"}

@@ -1,0 +1,1 @@
+{"text": "{\n  \"answer\": \"The surveyor recorded an odometer reading of 162400 km on the field note, according to section 1.17 of the Motor Claims Manual.\",\n  \"value\": 162400,\n  \"yes_no\": null,\n  \"citations\": [\n    \"S2\",\n    \"S1\"\n  ],\n  \"refused\": false\n}", "model": "gemini-2.5-flash"}

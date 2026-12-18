@@ -1,0 +1,1 @@
+{"text": "SELECT COUNT(*) AS waiting_for_manager\nFROM claims\nWHERE status = 'referred';", "model": "openai/gpt-oss-120b"}
