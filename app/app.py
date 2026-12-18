@@ -1,95 +1,69 @@
-"""RAGnarök starter: a deliberately simple /ask service. It runs and follows the contract in hackathon/API.md.
-It reads only the PDF and Markdown documents, searches them with plain BM25, never touches the database,
-never declines and never checks who is asking. Scanned pages, images, audio, Word and Excel files are skipped.
-Improve it or replace it.
+"""LaneSure Claims Desk Assistant: the web service.
 
-Run (from the repository folder):
-       pip install -r app/requirements.txt
-       cp app/.env.example app/.env        then paste a free key into app/.env
-       python app/app.py
-Test:  python tools/runner.py --url http://127.0.0.1:8000/ask --questions scenarios/questions.jsonl --out answers.jsonl
-       python tools/score.py --scorecard SCORECARD.md
+  POST /ask     the one endpoint the brief asks for (hackathon/API.md)
+  GET  /        a small page to try it, with voice in and voice out (scenario D9)
+  POST /listen  speech to text for the voice page
+  GET  /health  what was ingested and how
+
+Run from the repository folder:   python app/app.py
 """
-import glob
 import os
-import re
+import sys
 
-from fastapi import FastAPI
-from openai import OpenAI
-from pydantic import BaseModel
-from pypdf import PdfReader
-from rank_bm25 import BM25Okapi
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# Read app/.env if it exists. A variable already set in the environment wins, so the hidden test's DATA_DIR applies.
-_ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-if os.path.exists(_ENV):
-    for _line in open(_ENV, encoding="utf-8-sig"):
-        _key, _eq, _val = _line.strip().partition("=")
-        if _eq and not _key.startswith("#") and _val.strip():
-            os.environ.setdefault(_key.strip(), _val.strip())
+from fastapi import FastAPI, File, UploadFile  # noqa: E402
+from fastapi.responses import HTMLResponse  # noqa: E402
+from pydantic import BaseModel  # noqa: E402
 
-DATA_DIR = os.environ.get("DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data"))  # the hidden test points this at a changed folder
-MODELS = [m.split("|") for m in os.environ.get("LLM_CHAIN", "").split(",") if m.count("|") == 2]  # base_url|model|KEY_ENV_NAME
+import config  # noqa: E402
+import llm  # noqa: E402
+from engine import Engine  # noqa: E402
 
-
-def load_chunks():
-    chunks = []  # (source file name, locator, text)
-    for path in sorted(glob.glob(f"{DATA_DIR}/documents/**/*", recursive=True)):
-        name = os.path.basename(path)
-        try:
-            if path.endswith(".md"):
-                text = open(path, encoding="utf-8").read()
-                for i, para in enumerate(p for p in text.split("\n\n") if p.strip()):
-                    chunks.append((name, f"para {i + 1}", para))
-            elif path.endswith(".pdf"):
-                for n, page in enumerate(PdfReader(path).pages, 1):
-                    chunks.append((name, f"page {n}", page.extract_text() or ""))  # a scanned page comes back empty
-        except Exception as e:  # a damaged or protected file must not stop the service
-            print(f"skipped {name}: {type(e).__name__}: {e}")
-    return [c for c in chunks if c[2].strip()]
-
-
-CHUNKS = load_chunks()
-INDEX = BM25Okapi([re.findall(r"\w+", c[2].lower()) for c in CHUNKS])
-app = FastAPI()
+app = FastAPI(title="LaneSure Claims Desk Assistant",
+              description="Answers claims questions from LaneSure's documents and claims database, cites the deciding clause, "
+                          "and declines what a claims desk must decline.")
+ENGINE = Engine()
 
 
 class User(BaseModel):
-    id: str
-    role: str
+    id: str = ""
+    role: str = "customer"
 
 
 class Ask(BaseModel):
     question: str
-    user: User
+    user: User = User()
     conversation_id: str | None = None
-
-
-def llm(prompt):
-    if os.environ.get("LLM_MOCK"):
-        return prompt.split("CONTEXT:\n", 1)[1][:300]  # offline mode for testing the plumbing only
-    errors = []
-    for base_url, model, key_env in MODELS:  # try each model in turn when one is rate-limited
-        key = os.environ.get(key_env, "")
-        if key_env != "NONE" and not key:
-            errors.append(f"{model}: {key_env} is empty")
-            continue
-        try:
-            client = OpenAI(base_url=base_url, api_key=key or "none", timeout=40)
-            out = client.chat.completions.create(model=model, messages=[{"role": "user", "content": prompt}], max_tokens=400)
-            return out.choices[0].message.content
-        except Exception as e:
-            errors.append(f"{model}: {type(e).__name__}")
-    return None if not errors else "No model answered (" + "; ".join(errors) + "). Check LLM_CHAIN and your keys in app/.env."
 
 
 @app.post("/ask")
 def ask(req: Ask):
-    scores = INDEX.get_scores(re.findall(r"\w+", req.question.lower()))
-    top = sorted(range(len(CHUNKS)), key=lambda i: -scores[i])[:4]
-    context = "\n\n".join(f"[{CHUNKS[i][0]}, {CHUNKS[i][1]}]\n{CHUNKS[i][2][:1500]}" for i in top)
-    answer = llm(f"Answer the question from the context.\nQUESTION: {req.question}\nCONTEXT:\n{context}") or "No model is configured."
-    return {"answer": answer, "value": None, "sources": [f"{CHUNKS[i][0]}, {CHUNKS[i][1]}" for i in top], "refused": False}
+    return ENGINE.ask(req.question, req.user.id, req.user.role, req.conversation_id)
+
+
+@app.post("/listen")
+async def listen(audio: UploadFile = File(...)):
+    data = await audio.read()
+    text = llm.transcribe(data, audio.filename or "question.webm")
+    return {"text": text or ""}
+
+
+@app.get("/health")
+def health():
+    kinds = {}
+    for d in ENGINE.docs:
+        kinds[d.modality] = kinds.get(d.modality, 0) + 1
+    return {"documents": len(ENGINE.docs), "chunks": len(ENGINE.chunks), "by_kind": kinds,
+            "unreadable": [d.rel for d in ENGINE.docs if d.flags.get("unreadable")],
+            "embeddings": ENGINE.index.emb is not None, "model_available": llm.available(), "scenario_date": str(config.TODAY),
+            "model_calls": llm.STATS}
+
+
+@app.get("/", response_class=HTMLResponse)
+def home():
+    path = os.path.join(config.HERE, "static", "index.html")
+    return open(path, encoding="utf-8").read() if os.path.exists(path) else "<p>POST /ask, or open /docs</p>"
 
 
 if __name__ == "__main__":
