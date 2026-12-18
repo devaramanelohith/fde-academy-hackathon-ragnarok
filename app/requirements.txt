@@ -1,5 +1,12 @@
 fastapi
 uvicorn
-pypdf
-rank-bm25
 openai
+pymupdf
+openpyxl
+rank-bm25
+sqlglot
+numpy
+pillow
+rapidocr-onnxruntime
+fastembed
+python-multipart

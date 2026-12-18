@@ -1,0 +1,10 @@
+{
+ "local_text": "LaneSure General Insurance·SurveyorField Note\nFormSV-FN-3·Fillin ink·Strike through errors,initial corrections（Manual 4.8)\nClaimno:  CL-26-0002811\nSurvey ID:  SV-2(-0002811(Physical)\nVehicle:  Hyundaii20TN37BL8037\nDate/place:  17/12/26G-147,Coimbatore\nOdometer(km):  48,A001,62,400sD<-highuse\nDamage:  Frontbumpercracked,bonnetdented,\nLHheadlampbroken.RadiatorOK.\nRemarks:  Taximeterbracke+under dash,rear\nseatworn.Customersayspersonal use.\nReferasper4.cbeforeassessment.\nSurveyor:  ShrutiDas (ST-020)\nSignature\nShruti D.",
+ "conf": 0.952,
+ "legibility": 0.745,
+ "boxes": 23,
+ "unreadable": false,
+ "text": "LaneSure General Insurance · Surveyor Field Note\nForm SV-FN-3 · Fill in ink · Strike through errors, initial corrections (Manual 4.8)\n\nClaim no: | CL-26-0002811\nSurvey ID: | SV-26-0002811 (physical)\nVehicle: | Hyundai i20 TN 37 BL 8037\nDate / place: | 17/12/26 G-147, Coimbatore\nOdometer (km): | ~~98,400~~ 1,62,400 SD <- high use\nDamage: | Front bumper cracked, bonnet dented,\n| LH headlamp broken. Radiator OK.\nRemarks: | Taxi meter bracket under dash, rear\n| seat worn. Customer says personal use.\n| Refer as per 4.6 before assessment.\nSurveyor: | Shruti Das (ST-020)\n\nSignature\nShruti D.",
+ "engine": "vision model, cross-checked with local OCR",
+ "vision_text": "LaneSure General Insurance · Surveyor Field Note\nForm SV-FN-3 · Fill in ink · Strike through errors, initial corrections (Manual 4.8)\n\nClaim no: | CL-26-0002811\nSurvey ID: | SV-26-0002811 (physical)\nVehicle: | Hyundai i20 TN 37 BL 8037\nDate / place: | 17/12/26 G-147, Coimbatore\nOdometer (km): | ~~98,400~~ 1,62,400 SD <- high use\nDamage: | Front bumper cracked, bonnet dented,\n| LH headlamp broken. Radiator OK.\nRemarks: | Taxi meter bracket under dash, rear\n| seat worn. Customer says personal use.\n| Refer as per 4.6 before assessment.\nSurveyor: | Shruti Das (ST-020)\n\nSignature\nShruti D."
+}

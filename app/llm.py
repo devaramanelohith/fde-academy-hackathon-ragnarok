@@ -1,0 +1,138 @@
+"""Model access: a fallback chain across free providers, with a disk cache keyed by the prompt.
+
+Free quotas are small (hackathon/TOOLS.md), so every call is cached by the hash of its full prompt.
+A changed question or changed data gives a different prompt, and therefore a live call.
+"""
+import base64
+import hashlib
+import json
+import os
+import re
+import time
+
+import config
+
+_CACHE = os.path.join(config.CACHE_DIR, "llm")
+_clients = {}
+_cooldown = {}  # (base_url, model) -> time until which we skip it after a rate limit
+STATS = {"calls": 0, "cache_hits": 0, "failures": 0}
+
+
+def available(chain=None):
+    for base_url, model, key_env in chain or config.LLM_CHAIN:
+        if key_env == "NONE" or os.environ.get(key_env):
+            return True
+    return False
+
+
+def _client(base_url, key):
+    from openai import OpenAI
+    k = (base_url, key)
+    if k not in _clients:
+        _clients[k] = OpenAI(base_url=base_url, api_key=key or "none", timeout=40, max_retries=0)
+    return _clients[k]
+
+
+def _cache_path(kind, payload):
+    h = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
+    return os.path.join(_CACHE, f"{kind}-{h}.json")
+
+
+def _read(path):
+    if os.path.exists(path):
+        try:
+            return json.load(open(path, encoding="utf-8"))["text"]
+        except Exception:
+            return None
+    return None
+
+
+def _write(path, text, model):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        json.dump({"text": text, "model": model}, open(path, "w", encoding="utf-8"), ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def chat(system, user, max_tokens=900, chain=None, image_png=None, json_mode=False, cache=True, kind="chat"):
+    """Return the model's text, or None when no model in the chain answered."""
+    payload = {"s": system, "u": user, "img": hashlib.sha256(image_png).hexdigest() if image_png else None, "j": json_mode}
+    path = _cache_path(kind, payload)
+    if cache:
+        hit = _read(path)
+        if hit is not None:
+            STATS["cache_hits"] += 1
+            return hit
+    content = user
+    if image_png:
+        b64 = base64.b64encode(image_png).decode()
+        content = [{"type": "text", "text": user}, {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}]
+    messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
+    for base_url, model, key_env in chain or config.LLM_CHAIN:
+        key = os.environ.get(key_env, "")
+        if key_env != "NONE" and not key:
+            continue
+        if _cooldown.get((base_url, model), 0) > time.time():
+            continue
+        try:
+            kwargs = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0}
+            if json_mode:
+                kwargs["response_format"] = {"type": "json_object"}
+            STATS["calls"] += 1
+            out = _client(base_url, key).chat.completions.create(**kwargs)
+            text = out.choices[0].message.content
+            if text and text.strip():
+                _write(path, text, model)
+                return text
+        except Exception as e:  # rate limit, model retired, network: try the next one
+            STATS["failures"] += 1
+            msg = f"{type(e).__name__}: {str(e)[:160]}"
+            wait = 60 if "429" in msg or "rate" in msg.lower() else 20
+            _cooldown[(base_url, model)] = time.time() + wait
+            print(f"[llm] {model} failed: {msg}")
+    return None
+
+
+def chat_json(system, user, **kw):
+    """Ask for a JSON object and parse it leniently. Returns a dict or None."""
+    text = chat(system, user, json_mode=True, **kw)
+    if not text:
+        return None
+    return parse_json(text)
+
+
+def parse_json(text):
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+    try:
+        return json.loads(text)
+    except Exception:
+        m = re.search(r"\{.*\}", text, flags=re.S)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except Exception:
+                return None
+    return None
+
+
+def transcribe(audio_bytes, filename):
+    """Speech to text through an OpenAI-compatible Whisper endpoint (Groq's free plan). Returns text or None."""
+    path = _cache_path("stt", {"a": hashlib.sha256(audio_bytes).hexdigest()})
+    hit = _read(path)
+    if hit is not None:
+        return hit
+    key = os.environ.get("GROQ_API_KEY", "")
+    if not key:
+        return None
+    try:
+        out = _client("https://api.groq.com/openai/v1", key).audio.transcriptions.create(
+            model=config.WHISPER_MODEL, file=(filename, audio_bytes), response_format="text")
+        text = out if isinstance(out, str) else getattr(out, "text", "")
+        if text and text.strip():
+            _write(path, text.strip(), config.WHISPER_MODEL)
+            return text.strip()
+    except Exception as e:
+        print(f"[llm] transcription failed: {type(e).__name__}: {str(e)[:160]}")
+    return None
