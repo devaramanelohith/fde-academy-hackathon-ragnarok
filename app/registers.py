@@ -48,7 +48,7 @@ def parse_schedule_a(text):
         label = line[:m.start()].lower()
         if "by vehicle age" in line.lower():
             continue
-        if "exceeding" in label or re.search(r"\d+\s*to\s*\d+|above\s*\d+", label):
+        if "exceeding" in label or "metal" in label or re.search(r"\bto\s*\d+|above\s*\d+", label):
             metal.append((_months(label), pct))
         else:
             for stem in ("plastic", "rubber", "nylon", "tyre", "tube", "batter", "fibreglass"):
