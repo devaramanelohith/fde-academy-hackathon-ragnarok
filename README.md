@@ -22,9 +22,9 @@ An assistant for LaneSure's claims desk: customers, claims executives and claims
 
 ```mermaid
 flowchart TD
-    Q([Customer · Claims executive · Claims manager]) -->|POST /ask| R
+    Q(["Customer · Claims executive · Claims manager"]) -->|"POST /ask"| R
 
-    subgraph Start-up, once
+    subgraph STARTUP["At start-up, once"]
       F[("Data room<br/>107 files")] --> I["Ingestion · app/ingest.py, app/ocr.py<br/>one loader per file type; scans, images and audio<br/>read once and cached by file hash"]
       I --> C["Chunking with metadata · app/corpus.py<br/>735 chunks: one per clause, section, endorsement,<br/>circular paragraph, bulletin item, sheet<br/>type · authority · status · version · dates · audience"]
       C --> G["Registers · app/registers.py<br/>wording schedules, circular chain, endorsements,<br/>garage timeline, approval limits, labour rates"]
