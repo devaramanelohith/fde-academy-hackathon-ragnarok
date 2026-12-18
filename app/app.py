@@ -4,7 +4,7 @@
   GET  /        the claims workspace: AI Copilot with voice in and voice out (scenario D9), claims, rules, knowledge
   POST /listen  speech to text for the workspace
   GET  /health  what was ingested and how
-  POST /workspace/overview, /workspace/knowledge   read-only views for the workspace (app/views.py)
+  POST /workspace/overview, /workspace/claims, /workspace/knowledge   read-only views for the workspace (app/views.py)
 
 Run from the repository folder:   python app/app.py
 """
@@ -46,6 +46,17 @@ class Who(BaseModel):
     user: User = User()
 
 
+class ClaimsQuery(BaseModel):
+    user: User = User()
+    q: str = ""
+    status: str = ""
+    cause: str = ""
+    city: str = ""
+    fraud: str = ""
+    page: int = 1
+    size: int = 25
+
+
 @app.post("/ask")
 def ask(req: Ask):
     out = ENGINE.ask(req.question, req.user.id, req.user.role, req.conversation_id, detail=req.detail)
@@ -58,6 +69,11 @@ def ask(req: Ask):
 @app.post("/workspace/overview")
 def workspace_overview(req: Who):
     return views.overview(ENGINE, req.user.id, req.user.role)
+
+
+@app.post("/workspace/claims")
+def workspace_claims(req: ClaimsQuery):
+    return views.claims(ENGINE, req.user.id, req.user.role, req.q, req.status, req.cause, req.city, req.fraud, req.page, req.size)
 
 
 @app.post("/workspace/knowledge")

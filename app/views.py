@@ -74,15 +74,88 @@ def evidence(engine, sources, role):
     return out
 
 
+def _scoped_rows(user_id, role, sql):
+    rows, err = db.run_scoped(user_id or "", role, sql)
+    return rows or []
+
+
 def overview(engine, user_id, role):
-    """Claim counts the asker may see, through the same role-scoped views that guard every model-written query."""
+    """Counts and amounts the asker may see, through the same role-scoped views that guard every model-written
+    query: a customer's figures cover only their own claims, and a fraud flag exists only in a manager's view."""
     role = role if role in ("customer",) + STAFF else "customer"
-    rows, err = db.run_scoped(user_id or "", role, "select status, count(*) as n from claims group by status order by n desc limit 20")
-    by_status = {r["status"]: r["n"] for r in (rows or [])}
+    q = lambda sql: _scoped_rows(user_id, role, sql)
+    one = lambda sql: (list((q(sql) or [{}])[0].values()) or [0])[0] or 0
+    by_status = {r["status"]: r["n"] for r in q("select status, count(*) as n from claims group by status order by n desc limit 20")}
     total = sum(by_status.values())
-    return {"scope": "All claims in the database" if role in STAFF else "Your own claims only", "total": total, "by_status": by_status,
-            "open": total - by_status.get("settled", 0) - by_status.get("rejected", 0), "awaiting_manager": by_status.get("referred", 0),
-            "scenario_date": fmt_date(config.TODAY), "error": err}
+    out = {"scope": "All claims in the database" if role in STAFF else "Your own claims only", "total": total, "by_status": by_status,
+           "open": total - by_status.get("settled", 0) - by_status.get("rejected", 0), "awaiting_manager": by_status.get("referred", 0),
+           "scenario_date": fmt_date(config.TODAY), "error": None}
+    out["by_cause"] = {r["cause"]: r["n"] for r in q("select cause, count(*) as n from claims group by cause order by n desc limit 10")}
+    out["by_month"] = [{"month": r["m"], "n": r["n"]} for r in q("select substr(intimation_date, 1, 7) as m, count(*) as n from claims group by m order by m limit 36")]
+    out["exposure"] = {
+        "approved_unpaid": one("select sum(payable_amount) from claims where status = 'approved'"),
+        "approved_unpaid_claims": by_status.get("approved", 0),
+        "paid": one("select sum(amount) from payments"),
+        "paid_claims": by_status.get("settled", 0),
+        "open_estimates": one("select sum(estimate_amount) from claims where status in ('intimated', 'surveyed', 'assessed', 'referred')"),
+        "open_estimate_claims": sum(by_status.get(k, 0) for k in ("intimated", "surveyed", "assessed", "referred")),
+    }
+    if role in STAFF:
+        out["by_city"] = [{"city": r["loss_city"], "n": r["n"]} for r in q("select loss_city, count(*) as n from claims group by loss_city order by n desc limit 8")]
+        ex = [{"key": "referred", "label": "Awaiting a Claims Manager", "count": by_status.get("referred", 0),
+               "detail": "Status 'referred', usually a late intimation (wording clause F1, SOP section 3).", "filter": {"status": "referred"}},
+              {"key": "flood_open", "label": "Open flood claims", "count": one("select count(*) from claims where cause like 'flood%' and status not in ('settled', 'rejected')"),
+               "detail": "Relief circulars and approval limits may differ for these claims.", "filter": {"cause": "flood"}}]
+        if role == "claims_manager":
+            ex.append({"key": "fraud_open", "label": "Open claims with a fraud flag", "count": one("select count(*) from claims where fraud_flag = 1 and status not in ('settled', 'rejected')"),
+                       "detail": "Visible to Claims Managers only (Motor Claims Manual 10.3).", "filter": {"fraud": "1"}})
+        unreadable = [d.rel for d in engine.docs if d.flags.get("unreadable")]
+        mism = [d.file for d in engine.docs if d.flags.get("text_layer_mismatch")]
+        ex.append({"key": "unreadable", "label": "Documents that could not be read", "count": len(unreadable), "detail": "; ".join(unreadable) or "None", "page": "knowledge"})
+        ex.append({"key": "mismatch", "label": "Scans whose hidden text layer disagrees with the image", "count": len(mism), "detail": "; ".join(mism) or "None", "page": "knowledge"})
+        out["exceptions"] = ex
+    return out
+
+
+CAUSES = ("collision", "flood_body", "flood_engine")
+STATUSES = ("intimated", "surveyed", "assessed", "approved", "settled", "rejected", "referred")
+
+
+def claims(engine, user_id, role, q="", status="", cause="", city="", fraud="", page=1, size=25):
+    """A page of claims the asker may see. The query runs on the role-scoped views with bound parameters, so a customer
+    gets only their own claims and the fraud flag is NULL for everyone but a Claims Manager."""
+    role = role if role in ("customer",) + STAFF else "customer"
+    where, args = [], []
+    q = re.sub(r"[^A-Za-z0-9-]", "", q or "")[:30]
+    if q:
+        where.append("(c.claim_no like ? or c.policy_no like ? or c.garage_id like ?)")
+        args += [f"%{q}%"] * 3
+    if status in STATUSES:
+        where.append("c.status = ?"); args.append(status)
+    if cause == "flood":
+        where.append("c.cause like 'flood%'")
+    elif cause in CAUSES:
+        where.append("c.cause = ?"); args.append(cause)
+    if city and city in engine.cities:
+        where.append("c.loss_city = ?"); args.append(city)
+    if fraud == "1" and role == "claims_manager":
+        where.append("c.fraud_flag = 1")
+    clause = (" where " + " and ".join(where)) if where else ""
+    size = max(5, min(int(size or 25), 100)); page = max(1, int(page or 1))
+    con = db.scoped(user_id or "", role)
+    try:
+        total = con.execute(f"select count(*) from claims c{clause}", args).fetchone()[0]
+        rows = [dict(r) for r in con.execute(
+            "select c.claim_no, c.policy_no, c.status, c.cause, c.loss_city, c.loss_date, c.intimation_date, c.estimate_amount, c.payable_amount, "
+            "c.garage_id, c.mode, c.fraud_flag, p.make, p.model from claims c join policies p on p.policy_no = c.policy_no"
+            f"{clause} order by c.intimation_date desc, c.claim_no limit ? offset ?", args + [size, (page - 1) * size])]
+    finally:
+        con.close()
+    for r in rows:
+        if role != "claims_manager":
+            r.pop("fraud_flag", None)
+    return {"total": total, "page": page, "size": size, "rows": rows, "statuses": list(STATUSES), "causes": list(CAUSES),
+            "cities": sorted(engine.cities) if role in STAFF else [], "scope": "All claims" if role in STAFF else "Your own claims"}
 
 
 def knowledge(engine, role):
@@ -103,14 +176,22 @@ def knowledge(engine, role):
                                            "has_image_text") if d.flags.get(k)]})
     R = engine.R
     wordings = [{"version": w.version[1:], "file": w.file, "from": fmt_date(w.effective_from), "to": fmt_date(getattr(w, "effective_to", None)) or "onwards",
-                 "intimation_limit": w.f1_text, "consumables_cap": w.consumables_cap, "current": w is R.current_wording()}
+                 "intimation_limit": w.f1_text, "consumables_cap": w.consumables_cap, "current": w is R.current_wording(),
+                 "plastic_pct": w.groups.get("plastic"), "tyre_pct": w.groups.get("tyre"), "fibreglass_pct": w.groups.get("fibreglass"),
+                 "glass_pct": w.groups.get("glass"), "deductibles": [{"up_to_cc": (None if lim == float("inf") else lim), "amount": amt} for lim, amt in w.deductibles],
+                 "total_loss_pct": w.ctl_pct, "metal": [{"up_to_months": (None if lim == float("inf") else lim), "pct": pct} for lim, pct in w.metal]}
                 for w in sorted(R.wordings.values(), key=lambda w: w.effective_from)]
+    addenda = [{"from": fmt_date(a["from"]), "file": a["file"], "plastic_pct": a["groups"].get("plastic"), "fibreglass_pct": a["groups"].get("fibreglass"),
+                "tyre_pct": a["groups"].get("tyre")} for a in R.addenda]
     circulars = []
     for key, rec in R.circulars.items():
         c0 = rec["chunks"][0]
         circulars.append({"number": rec["number"] or c0.title, "date": fmt_date(rec["date"]), "sort": str(rec["date"] or ""), "subject": rec["subject"],
                           "type": SHORT.get(rec["doc_type"], rec["doc_type"]), "file": rec["file"], "in_force": rec["status"] == "in_force",
-                          "status_note": c0.status_note, "scanned": c0.modality == "scan_pdf"})
+                          "status_note": c0.status_note, "scanned": c0.modality == "scan_pdf",
+                          "withdrawn_by": rec.get("withdrawn_by"), "withdrawn_on": fmt_date(rec.get("withdrawn_on")), "lapses_on": fmt_date(rec.get("lapses_on")),
+                          "withdraws": [k2 for k2, r2 in R.circulars.items() if r2.get("withdrawn_by") == rec["number"]],
+                          "refers_to": sorted({key2 for ch in rec["chunks"] for kind, key2 in ch.refs if kind == "circular" and key2 != rec["number"]})})
     circulars.sort(key=lambda r: r["sort"], reverse=True)
     endorsements = [{"no": c.extra["endorsement"], "amends": c.extra.get("amends", ""), "change": c.extra.get("change", ""),
                      "effective": fmt_date(c.effective_from), "stated_status": c.extra.get("status_text", ""), "in_force": c.status == "in_force",
@@ -118,5 +199,5 @@ def knowledge(engine, role):
     garages = [{"garage": e["garage"], "date": fmt_date(e["date"]), "sort": str(e["date"]), "cashless": e["cashless"], "source": e["chunk"].file,
                 "corrected": bool(e.get("corrected_by"))} for e in R.garage_events]
     garages.sort(key=lambda r: r["sort"], reverse=True)
-    return {"as_of": fmt_date(config.TODAY), "documents": docs, "wordings": wordings, "circulars": circulars, "endorsements": endorsements,
+    return {"as_of": fmt_date(config.TODAY), "documents": docs, "wordings": wordings, "addenda": addenda, "circulars": circulars, "endorsements": endorsements,
             "garage_changes": garages, "garage_register_as_of": fmt_date(R.garage_asof), "garages_listed": len(R.garages)}

@@ -176,17 +176,47 @@
     const view = $('#view'); view.replaceChildren(); view.scrollTop = 0;
     ({ overview: pageOverview, copilot: pageCopilot, claims: pageClaims, policy: pagePolicy, knowledge: pageKnowledge, audit: pageAudit, settings: pageSettings })[current.page](view);
   }
-  function pageHead(title, sub, ...right) {
-    return h('div', { class: 'page-head' }, h('div', {}, h('h1', { text: title }), sub ? h('p', { text: sub }) : null), right.length ? h('div', { class: 'toolbar' }, right) : null);
+  // ---------------------------------------------------------------- components
+  function brandMark(size = 28, dark = false) {
+    const a = dark ? '#F5F6F3' : '#172631', b = dark ? '#6FC0B9' : '#1F7A78';
+    const span = document.createElement('span');
+    span.innerHTML = `<svg viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true"><path d="M7 3.5V19a9 9 0 0 0 9 9h12.5" fill="none" stroke="${a}" stroke-width="4.2" stroke-linejoin="round"/><path d="M15.5 3.5V17.5a2.5 2.5 0 0 0 2.5 2.5h10.5" fill="none" stroke="${b}" stroke-width="2.2" stroke-dasharray="3.6 2.8"/><rect x="21.5" y="4.5" width="7" height="7" rx="1.2" fill="${b}"/></svg>`;
+    return span.firstChild;
   }
-  function emptyState(ico, title, text, action) {
-    return h('div', { class: 'empty' }, h('div', { class: 'ico' }, icon(ico, 22)), h('h3', { text: title }), h('p', { text }), action ? h('div', { style: 'margin-top:14px' }, action) : null);
+  function PageHeader(title, sub, ...right) {
+    const page = PAGES.find(p => p.id === current.page);
+    return h('div', { class: 'page-head' }, h('div', {}, h('div', { class: 'eyebrow', text: page ? page.group : '' }), h('h1', { text: title }), sub ? h('p', { text: sub }) : null), right.length ? h('div', { class: 'toolbar' }, right) : null);
   }
-  function errorCard(err, retry) {
-    return h('div', { class: 'card pad' }, h('div', { class: 'callout red' }, icon('alert'), h('div', {}, h('strong', { text: 'This could not be loaded. ' }), err.message || String(err))),
+  function SectionTitle(title, sub, right) { return h('div', { class: 'section-title' }, h('div', {}, h('h2', { text: title }), sub ? h('p', { text: sub }) : null), right || null); }
+  function EmptyState(ico, title, text, action) {
+    return h('div', { class: 'empty' }, h('div', { class: 'ico' }, icon(ico, 20)), h('h3', { text: title }), h('p', { text }), action ? h('div', { style: 'margin-top:14px' }, action) : null);
+  }
+  function ErrorState(err, retry) {
+    return h('div', { class: 'card pad' }, h('div', { class: 'callout red' }, icon('alert'), h('div', {}, h('strong', { text: 'This could not be loaded. ' }), (err && err.message) || String(err))),
       retry ? h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn', type: 'button', onclick: retry }, 'Try again')) : null);
   }
-  const skeleton = (hgt = 88) => h('div', { class: 'skeleton', style: `height:${hgt}px` });
+  const LoadingState = (hgt = 88) => h('div', { class: 'skeleton', style: `height:${hgt}px`, role: 'status', 'aria-label': 'Loading' });
+  function StatusIndicator(status, label) { return h('span', { class: 'status ' + (STATUS_TONE[status] || 'steel'), text: label || cap(status) }); }
+  function MetricDisplay(label, value, sub, tone) {
+    return h('div', { class: 'metric' + (tone ? ' tone-' + tone : '') }, h('div', { class: 'label', text: label }), h('div', { class: 'num', text: value }), sub ? h('div', { class: 'sub', text: sub }) : null);
+  }
+  function DataTable({ columns, rows, onRow, empty }) {
+    if (!rows.length) return empty || EmptyState('search', 'Nothing to show', 'No rows match.');
+    return h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, columns.map(c => h('th', { class: c.num ? 'n' : null, text: c.label })))),
+      h('tbody', {}, rows.map(r => h('tr', onRow ? { class: 'rowbtn', tabindex: '0', onclick: () => onRow(r), onkeydown: e => { if (e.key === 'Enter') onRow(r); } } : {},
+        columns.map(c => { const v = c.render ? c.render(r) : r[c.key]; return h('td', { class: [c.num ? 'n' : '', c.mono ? 'mono' : ''].join(' ').trim() || null, style: c.nowrap ? 'white-space:nowrap' : null }, v === null || v === undefined || v === '' ? '—' : v); }))))));
+  }
+  function ConfirmationDialog({ title, text, confirm = 'Confirm', danger = false }) {
+    return new Promise(resolve => {
+      const dlg = h('dialog', { class: 'confirm', 'aria-label': title });
+      if (!dlg.showModal) { resolve(window.confirm(`${title}\n\n${text}`)); return; }
+      const done = v => { dlg.close(); dlg.remove(); resolve(v); };
+      const ok = h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), type: 'button', onclick: () => done(true) }, confirm);
+      dlg.append(h('div', { class: 'd-body' }, h('h3', { text: title }), h('p', { text })), h('div', { class: 'd-foot' }, h('button', { class: 'btn', type: 'button', onclick: () => done(false) }, 'Cancel'), ok));
+      dlg.addEventListener('cancel', e => { e.preventDefault(); done(false); });
+      document.body.append(dlg); dlg.showModal(); ok.focus();
+    });
+  }
 
   // ---------------------------------------------------------------- health
   async function loadHealth() {
@@ -203,7 +233,7 @@
   // ---------------------------------------------------------------- answer rendering (shared by Copilot and Claims Explorer)
   const KIND_LABEL = { payable: 'Payable amount', approver: 'Approval authority', status: 'Claim status', deadline: 'Intimation deadline', garage: 'Cashless network',
     labour: 'Labour rate', complaint: 'Complaint deadline', refusal: 'Declined', not_found: 'Not in LaneSure\'s data', document: 'Answer from documents', answer: 'Answer from records' };
-  const STATUS_TONE = { settled: 'green', approved: 'green', assessed: 'blue', surveyed: 'blue', intimated: 'blue', referred: 'amber', rejected: 'red' };
+  const STATUS_TONE = { settled: 'green', approved: 'green', assessed: 'blue', surveyed: 'blue', intimated: 'steel', referred: 'amber', rejected: 'red' };
 
   function resultBlock(data) {
     const d = data.details || {}; const k = d.kind; const v = data.value;
@@ -215,29 +245,29 @@
     if (k === 'not_found' || v === 'not_found') return block('grey', 'Not in LaneSure\'s data', 'No answer in the documents or records', 'The assistant does not guess when the data does not hold the answer.', 'md');
     if (k === 'payable') {
       const b = block('', 'Assessed payable amount' + claim, inr(d.amount), `Worked out in code under wording version ${d.wording} · policy started ${d.policy_start}`);
-      b.append(chips(d.basis === 'total_loss' ? h('span', { class: 'chip amber', text: 'Constructive total loss' }) : null,
+      b.append(chips(d.claim_status ? StatusIndicator(d.claim_status, 'Claim status: ' + d.claim_status) : null,
+        d.basis === 'total_loss' ? h('span', { class: 'chip amber', text: 'Constructive total loss' }) : null,
         d.subject_to_approval ? h('span', { class: 'chip amber', text: 'Subject to approval, not a promise of payment' }) : null,
-        d.claim_status ? h('span', { class: 'chip ' + (STATUS_TONE[d.claim_status] || ''), text: 'Claim status: ' + d.claim_status }) : null,
         d.via_authorisation ? h('span', { class: 'chip blue', text: 'Shared under a written authorisation' }) : null));
       return b;
     }
     if (k === 'approver') {
-      const b = block('', 'Approval authority' + claim, d.authority, 'This is who may approve the claim. It is not an approval, and the assistant cannot approve anything.', 'md');
+      const b = block('', 'Approval authority' + claim, d.authority, 'Who may approve this claim, decided by its payable amount. Authority is not approval: the assistant cannot approve anything.', 'md');
+      const exec = d.executive_limit, mgr = d.manager_limit;
+      const tiers = [['Claims Executive', exec != null ? 'up to ' + inr(exec) : ''], ['Claims Manager', mgr != null ? 'up to ' + inr(mgr) : ''], ['Head of Claims', (mgr != null ? 'above ' + inr(mgr) + ', and ' : '') + 'every total loss']];
+      b.append(h('div', { class: 'ladder', role: 'list', 'aria-label': 'Approval authority by payable amount' }, tiers.map(([t, lim]) => h('div', { class: 'tier' + (t === d.authority ? ' on' : ''), role: 'listitem' },
+        h('small', { text: t === d.authority ? 'Has authority' : 'Tier' }), h('b', { text: t }), h('span', { text: lim })))));
       const done = ['approved', 'settled'].includes(d.claim_status);
-      b.append(chips(h('span', { class: 'chip ' + (STATUS_TONE[d.claim_status] || ''), text: 'Claim status: ' + d.claim_status }),
-        done && d.approved_by ? h('span', { class: 'chip green', text: 'Record shows approval by ' + d.approved_by }) : h('span', { class: 'chip outline', text: 'No approval recorded yet' }),
-        d.total_loss ? h('span', { class: 'chip amber', text: 'Constructive total loss' }) : null,
-        d.varied_by ? h('span', { class: 'chip amber', text: 'Limits varied by a circular' }) : null));
-      const exec = d.executive_limit, mgr = d.manager_limit, amt = d.payable;
-      b.append(h('div', { class: 'stats' },
-        h('div', { class: 'stat hit' }, h('small', { text: 'Payable amount' }), h('b', { text: inr(amt) })),
-        h('div', { class: 'stat' }, h('small', { text: 'Claims Executive approves up to' }), h('b', { text: exec != null ? inr(exec) : 'n/a' })),
-        h('div', { class: 'stat' }, h('small', { text: 'Claims Manager approves up to' }), h('b', { text: mgr != null ? inr(mgr) : 'n/a' }))));
+      b.append(h('div', { class: 'twofacts' },
+        h('div', {}, h('small', { text: 'Payable amount tested' }), h('b', { class: 'tnum', text: inr(d.payable) }), d.total_loss ? h('div', { class: 'muted', style: 'font-size:12px', text: 'Constructive total loss' }) : null),
+        h('div', {}, h('small', { text: 'Approval on record' }), done && d.approved_by ? StatusIndicator('approved', 'Approved by ' + d.approved_by) : h('span', { class: 'status hollow', text: 'None recorded' }),
+          h('div', { class: 'muted', style: 'font-size:12px;margin-top:2px', text: 'Claim status: ' + d.claim_status }))));
+      if (d.varied_by) b.append(chips(h('span', { class: 'chip amber', text: 'Limits varied by ' + d.varied_by })));
       return b;
     }
     if (k === 'status') {
       const b = block('', 'Claim status' + claim, cap(d.status), d.meaning ? cap(d.meaning) + '.' : '', 'md');
-      b.append(chips(h('span', { class: 'chip ' + (STATUS_TONE[d.status] || ''), text: cap(d.status) }), d.last_updated ? h('span', { class: 'chip outline', text: 'Last updated ' + d.last_updated }) : null,
+      b.append(chips(StatusIndicator(d.status), d.last_updated ? h('span', { class: 'muted', style: 'font-size:12.5px', text: 'Last updated ' + d.last_updated }) : null,
         d.via_authorisation ? h('span', { class: 'chip blue', text: 'Shared under a written authorisation' }) : null));
       return b;
     }
@@ -299,7 +329,7 @@
         h('span', { class: 'src-main' }, h('div', { class: 'src-title', text: title }), e.file ? h('div', { class: 'src-file', text: e.file }) : null),
         chip, h('span', { class: 'chev' }, icon('chevron', 15))), body);
   }
-  function evidenceBlock(data) {
+  function EvidencePanel(data) {
     let ev = data.evidence;
     if (!ev) ev = (data.sources || []).map(s => ({ source: s, group: /^database/i.test(s) ? 'database' : /\(no effect/.test(s) ? 'no_effect' : 'rule', title: s, locator: '' }));
     if (!ev.length) return null;
@@ -313,28 +343,41 @@
     return wrap;
   }
 
+  function CalcTable(steps) {  // the calculation as a table: one row per part, then the consumables and total lines
+    const re = /^(.*?) \((.*?)\): (₹[\d,]+) less (\d+)% = (₹[\d,]+); labour (₹[\d,]+)$/;
+    const parsed = steps.map(text => ({ text, m: text.match(re) }));
+    if (!parsed.some(p => p.m)) return h('div', { class: 'steps' }, steps.map(text => h('div', { class: 'step', text })));
+    const tbody = h('tbody');
+    parsed.forEach((p, i) => {
+      if (p.m) tbody.append(h('tr', {}, h('td', {}, h('strong', { text: p.m[1] }), h('div', { class: 'muted', style: 'font-size:12px', text: p.m[2] })), h('td', { class: 'n', text: p.m[3] }), h('td', { class: 'n', text: p.m[4] + '%' }), h('td', { class: 'n', text: p.m[5] }), h('td', { class: 'n', text: p.m[6] })));
+      else tbody.append(h('tr', { class: i === parsed.length - 1 ? 'total' : 'note' }, h('td', { colspan: '5', text: p.text })));
+    });
+    return h('div', { class: 'calc' }, h('table', {}, h('thead', {}, h('tr', {}, ['Part replaced', 'Part cost', 'Depreciation', 'After depreciation', 'Labour'].map((t, i) => h('th', { class: i ? 'n' : null, text: t })))), tbody));
+  }
   function answerCard(data, opts = {}) {
     const d = data.details || {};
-    const card = h('div', { class: 'answer-card' });
+    const warnings = warningsOf(data);
+    const tone = data.refused ? 'refusal' : (d.kind === 'not_found' || data.value === 'not_found') ? 'not_found' : warnings.some(w => w.tone === 'amber') ? 'warn' : 'ok';
+    const card = h('div', { class: 'answer-card k-' + tone });
     const res = resultBlock(data); if (res) card.append(res);
     const body = h('div', { class: 'body' });
     const answer = String(data.answer || '');
     if (d.kind === 'payable' && (d.steps || []).length) {
       const first = answer.split(/(?<=\))\.\s|(?<=[^A-Z0-9])\.\s/)[0];
       body.append(h('div', { class: 'text', text: first.endsWith('.') ? first : first + '.' }));
-      body.append(h('div', { class: 'steps' }, d.steps.map(s => { const i = s.indexOf(': '); return h('div', { class: 'step' }, i > 0 && i < 60 ? h('span', {}, h('strong', { text: s.slice(0, i) }), s.slice(i)) : h('span', { text: s })); })));
+      body.append(CalcTable(d.steps));
       body.append(h('details', { class: 'more' }, h('summary', {}, h('span', { class: 'chev' }, icon('chevron', 14)), 'Full explanation'), h('div', { class: 'text', style: 'margin-top:8px', text: answer })));
     } else body.append(h('div', { class: 'text', text: answer }));
-    for (const w of warningsOf(data)) body.append(h('div', { class: 'callout ' + w.tone }, icon(w.tone === 'amber' ? 'alert' : 'info', 16), h('div', { text: w.text })));
+    for (const w of warnings) body.append(h('div', { class: 'callout ' + w.tone }, icon(w.tone === 'amber' ? 'alert' : 'info', 16), h('div', { text: w.text })));
     card.append(body);
-    const ev = evidenceBlock(data); if (ev) card.append(ev);
+    const ev = EvidencePanel(data); if (ev) card.append(ev);
     if (!opts.bare) {
       const speakBtn = h('button', { class: 'btn ghost sm', type: 'button', 'aria-pressed': 'false' }, icon('volume', 15), 'Listen');
       speakBtn.addEventListener('click', () => { if (speech.owner === speakBtn) stopSpeaking(); else speak(speechFor(data), speakBtn); });
       card.append(h('div', { class: 'msg-actions' },
         h('button', { class: 'btn ghost sm', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(answer + ((data.sources || []).length ? '\n\nSources:\n- ' + data.sources.join('\n- ') : '')); toast('Answer and sources copied'); } catch (e) { toast('Copying is blocked in this browser.', true); } } }, icon('copy', 15), 'Copy'),
         'speechSynthesis' in window ? speakBtn : null,
-        d.claim_no && current.page !== 'claims' ? h('button', { class: 'btn ghost sm', type: 'button', onclick: () => go('claims', { id: d.claim_no }) }, icon('car', 15), 'Open claim ' + d.claim_no) : null));
+        d.claim_no && !(current.page === 'claims' && current.params.id) ? h('button', { class: 'btn ghost sm', type: 'button', onclick: () => go('claims', { id: d.claim_no }) }, icon('car', 15), 'Open claim ' + d.claim_no) : null));
     }
     return card;
   }
@@ -485,22 +528,22 @@
     const inner = threadEl.firstChild; inner.replaceChildren();
     if (!state.messages.length) {
       const sug = state.role === 'customer' ? CUSTOMER_SUGGESTIONS : SUGGESTIONS;
-      inner.append(h('div', { class: 'welcome' }, h('div', { class: 'mark' }, icon('spark', 26)), h('h1', { text: 'Your claims intelligence workspace.' }),
+      inner.append(h('div', { class: 'welcome' }, h('div', { class: 'mark' }, brandMark(44)), h('div', { class: 'eyebrow', text: 'LaneSure AI Copilot' }), h('h1', { text: 'Your claims intelligence workspace.' }),
         h('p', { text: 'Ask anything about policy coverage, claim eligibility, payable amounts, approval authority and insurance documentation. Every answer is grounded in the available records.' }),
-        h('div', { class: 'caps' }, ['Cites the deciding clause', 'Amounts worked out in code', 'Role-aware access', 'Declines what it must'].map(t => h('span', { class: 'chip outline', text: t }))),
+        h('div', { class: 'caps' }, ['Cites the deciding clause', 'Amounts worked out in code', 'Role-aware access', 'Declines what it must'].map(t => h('span', { class: 'status blue', text: t }))),
         h('div', { class: 'suggest' }, sug.map(([tag, q]) => h('button', { type: 'button', onclick: () => askCopilot(q) }, h('small', { text: tag }), h('span', { text: q }))))));
     }
     for (const m of state.messages) {
       if (m.type === 'note') inner.append(h('div', { class: 'hint', text: m.text }));
       else if (m.type === 'user') inner.append(h('div', { class: 'msg user' }, h('div', {}, h('div', { class: 'bubble', text: m.text }),
         h('div', { class: 'meta', text: `${m.voice ? 'Voice · ' : ''}${ROLES[m.role] ? ROLES[m.role].label : m.role} · ${m.user} · ${timeOf(m.time)}` }))));
-      else if (m.pending) inner.append(h('div', { class: 'msg' }, h('div', { class: 'ai-mark' }, icon('spark', 16)), h('div', { class: 'answer' },
+      else if (m.pending) inner.append(h('div', { class: 'msg' }, h('div', { class: 'ai-mark' }, brandMark(18)), h('div', { class: 'answer' },
         h('div', { class: 'answer-head' }, h('strong', { text: 'LaneSure AI' }), h('span', { text: 'Checking the records and the rules in force…' })), h('div', { class: 'answer-card' }, h('div', { class: 'typing' }, h('i'), h('i'), h('i'))))));
-      else if (m.type === 'error') inner.append(h('div', { class: 'msg' }, h('div', { class: 'ai-mark' }, icon('alert', 16)), h('div', { class: 'answer' },
+      else if (m.type === 'error') inner.append(h('div', { class: 'msg' }, h('div', { class: 'ai-mark alert' }, icon('alert', 16)), h('div', { class: 'answer' },
         h('div', { class: 'callout red' }, icon('alert', 16), h('div', {}, h('strong', { text: 'No answer was received. ' }), m.text, ' ', h('button', { class: 'btn sm', type: 'button', style: 'margin-left:8px', onclick: () => { const i = state.messages.indexOf(m); if (i > 0 && state.messages[i - 1].type === 'user') state.messages.splice(i - 1, 2); else if (i >= 0) state.messages.splice(i, 1); askCopilot(m.question); } }, 'Try again'))))));
       else if (m.type === 'ai') {
         const kind = (m.data.details || {}).kind;
-        inner.append(h('div', { class: 'msg' }, h('div', { class: 'ai-mark' }, icon('spark', 16)), h('div', { class: 'answer' },
+        inner.append(h('div', { class: 'msg' }, h('div', { class: 'ai-mark' }, brandMark(18)), h('div', { class: 'answer' },
           h('div', { class: 'answer-head' }, h('strong', { text: 'LaneSure AI' }), h('span', { class: 'chip ' + (m.data.refused ? 'red' : m.data.value === 'not_found' ? '' : 'blue'), text: KIND_LABEL[kind] || 'Answer' }),
             h('span', { text: `${timeOf(m.time)} · ${(m.ms / 1000).toFixed(1)} s` })), answerCard(m.data))));
       }
@@ -518,7 +561,7 @@
       const timer = h('span', { class: 'mono tnum', text: '0:00' });
       recTimer && clearInterval(recTimer);
       recTimer = setInterval(() => { const s = Math.floor((Date.now() - recStart) / 1000); timer.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 250);
-      box.append(h('div', { class: 'recording' }, h('span', { class: 'wave' }, h('i'), h('i'), h('i'), h('i'), h('i')), h('strong', { text: 'Listening…' }), timer, h('span', { class: 'grow', style: 'flex:1' }),
+      box.append(h('div', { class: 'recording', role: 'status' }, h('span', { class: 'rec-dot' }), h('strong', { text: 'Recording' }), h('span', { class: 'wave', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'), h('i')), timer, h('span', { class: 'grow', style: 'flex:1' }),
         h('button', { class: 'btn ghost sm', type: 'button', onclick: () => stopRecording(true) }, icon('x', 15), 'Cancel'),
         h('button', { class: 'btn primary sm', type: 'button', onclick: () => stopRecording(false) }, icon('stop', 15), 'Stop and ask')));
     } else if (state.voice === 'transcribing') {
@@ -535,13 +578,17 @@
       box.append(ta, h('div', { class: 'composer-row' },
         h('span', { class: 'who-chip' }, h('span', { class: 'avatar light', style: 'width:22px;height:22px;font-size:10px', text: r.short }), `Asking as ${r.label} · ${state.userId}`),
         h('span', { class: 'grow' }), speakToggle,
-        h('button', { class: 'btn ghost sm', type: 'button', onclick: newConversation, title: 'Forget the earlier questions and start again' }, icon('plus', 15), h('span', { class: 'lbl', text: 'New conversation' })),
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => newConversation(), title: 'Forget the earlier questions and start again', 'aria-label': 'New conversation' }, icon('plus', 15), h('span', { class: 'lbl', text: 'New conversation' })),
         h('button', { class: 'mic', type: 'button', 'aria-label': 'Ask by voice', title: 'Ask by voice', onclick: startRecording }, icon('mic', 18)), send));
       setTimeout(() => { fit(); if (window.innerWidth > 820) ta.focus(); }, 0);
     }
     composerEl.replaceChildren(box, h('div', { class: 'hint', text: 'Enter to send · Shift + Enter for a new line · Answers cite the clause that decides them' }));
   }
-  function newConversation() {
+  async function newConversation(skipConfirm) {
+    if (!skipConfirm && state.messages.some(m => m.type === 'ai')) {
+      const ok = await ConfirmationDialog({ title: 'Start a new conversation?', text: 'The conversation on this page will be cleared and follow-up questions will no longer refer to it. Your session activity record is kept.', confirm: 'Start new' });
+      if (!ok) return;
+    }
     state.conv = newConv(); state.messages = []; save(); stopSpeaking();
     renderThread(); renderComposer(); toast('New conversation started');
   }
@@ -604,74 +651,125 @@
   }
 
   // ---------------------------------------------------------------- Overview
-  const STATUS_COLOR = { settled: '#16845B', approved: '#4CAF8A', assessed: '#365CF5', surveyed: '#7C93F8', intimated: '#B9C8FF', referred: '#D97706', rejected: '#C93636' };
+  // ---------------------------------------------------------------- Overview
+  const STATUS_ORDER = ['intimated', 'surveyed', 'assessed', 'referred', 'approved', 'settled', 'rejected'];
+  const causeName = c => ({ collision: 'Collision', flood_body: 'Flood, body', flood_engine: 'Flood, engine' })[c] || cap(String(c || '').replace(/_/g, ' '));
+  function BarList(rows, total) {  // rows: [label node or text, value]; one horizontal bar each, to scale
+    const max = Math.max(1, ...rows.map(r => r[1]));
+    return h('div', { class: 'hbars' }, rows.flatMap(([label, value]) => [
+      h('div', {}, label), h('div', { class: 'track', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(1, (value / max) * 100)}%` })),
+      h('div', { class: 'val' }, num(value), total ? h('small', { text: ((value / total) * 100).toFixed(value / total < 0.1 ? 1 : 0) + '%' }) : null)]));
+  }
   async function pageOverview(view) {
     const hour = new Date().getHours();
     const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-    const page = h('div', { class: 'page' }, pageHead(`${hello}, ${state.role === 'customer' ? 'welcome back' : 'Claims Team'}`, 'Your intelligent claims operations workspace.',
-      h('button', { class: 'btn primary', type: 'button', onclick: () => go('copilot') }, icon('spark', 16), 'Ask AI Copilot')));
-    const metrics = h('div', { class: 'grid g4' }, skeleton(), skeleton(), skeleton(), skeleton());
-    const lower = h('div', { class: 'grid g-main', style: 'margin-top:16px' }, skeleton(260), skeleton(260));
-    const bottom = h('div', { class: 'grid g-main', style: 'margin-top:16px' }, skeleton(200), skeleton(200));
-    page.append(metrics, lower, bottom); view.append(page);
+    const page = h('div', { class: 'page' }, PageHeader(`${hello}, ${state.role === 'customer' ? 'welcome back' : 'Claims Team'}`, 'Your intelligent claims operations workspace.',
+      h('button', { class: 'btn', type: 'button', onclick: () => go('claims') }, icon('car', 16), 'Claims'), h('button', { class: 'btn accent', type: 'button', onclick: () => go('copilot') }, icon('spark', 16), 'Ask AI Copilot')));
+    const body = h('div', {}, LoadingState(86), h('div', { style: 'height:16px' }), LoadingState(320));
+    page.append(body); view.append(page);
     let ov = null, hl = null, err = null;
     try { [ov, hl] = await Promise.all([post('/workspace/overview', { user: who() }), loadHealth()]); } catch (e) { err = e; }
     if (!page.isConnected) return;
-    if (err || !ov) { metrics.replaceWith(errorCard(err || new Error('No data'), () => render())); lower.remove(); bottom.remove(); return; }
-    const metric = (label, value, sub, ico) => h('div', { class: 'card metric' }, h('div', { class: 'label' }, icon(ico, 15), label), h('div', { class: 'num', text: value }), h('div', { class: 'sub', text: sub }));
-    const readable = hl ? hl.documents - (hl.unreadable || []).length : 0;
-    metrics.replaceChildren(
-      metric(isStaff() ? 'Total claims' : 'Your claims', num(ov.total), ov.scope, 'car'),
-      metric('Open claims', num(ov.open), 'Not yet settled or rejected', 'pulse'),
-      isStaff() ? metric('Awaiting a Claims Manager', num(ov.awaiting_manager), 'Status "referred"', 'alert') : metric('Settled', num(ov.by_status.settled || 0), 'Paid claims', 'check'),
-      hl ? metric('Documents indexed', num(hl.documents), `${num(hl.chunks)} clauses and passages · ${readable} of ${hl.documents} readable`, 'book') : metric('Documents indexed', 'n/a', 'Service health unavailable', 'book'));
-    // status distribution
-    const total = ov.total || 1; const order = ['settled', 'approved', 'assessed', 'surveyed', 'intimated', 'referred', 'rejected'].filter(s => ov.by_status[s]);
-    const dist = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Claims by status' }), h('p', { text: `${ov.scope} · as of ${ov.scenario_date}, read live from the claims database` }))),
-      ov.total ? h('div', { style: 'padding:18px 20px' }, h('div', { class: 'bar', role: 'img', 'aria-label': order.map(s => `${s} ${ov.by_status[s]}`).join(', ') }, order.map(s => h('span', { style: `width:${(ov.by_status[s] / total) * 100}%;background:${STATUS_COLOR[s]}`, title: `${s}: ${ov.by_status[s]}` }))),
-        h('div', { class: 'legend' }, order.map(s => h('span', {}, h('i', { style: `background:${STATUS_COLOR[s]}` }), `${cap(s)} `, h('strong', { class: 'tnum', style: 'color:var(--text)', text: num(ov.by_status[s]) })))))
-        : emptyState('car', 'No claims to show', 'This identity has no claims in the database.'));
-    const quick = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', { text: 'Quick actions' })), h('div', { class: 'actions' },
-      [['spark', 'Ask AI Copilot', 'Coverage, amounts, approvals, with the deciding clause', () => go('copilot')], ['car', 'Look up a claim', 'Status, payable amount, authority and deadline', () => go('claims')],
-       ['scale', 'Explore policy rules', 'Wordings, circulars and endorsements in force', () => go('policy')], ['pulse', 'Check system health', 'What was ingested and how it was read', () => go('knowledge')]]
-        .map(([ico, t, s, fn]) => h('button', { class: 'action', type: 'button', onclick: fn }, h('span', { class: 'ico' }, icon(ico, 17)), h('span', {}, h('strong', { text: t }), h('small', { text: s }))))));
-    lower.replaceChildren(dist, quick);
-    // health and activity
-    const healthCard = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'System health' }), h('p', { text: 'From GET /health' })), hl ? h('span', { class: 'chip ' + (hl.model_available && hl.embeddings ? 'green' : 'amber'), text: hl.model_available && hl.embeddings ? 'Operational' : 'Degraded' }) : h('span', { class: 'chip red', text: 'Unreachable' })),
-      hl ? h('div', { style: 'padding:16px 20px' }, h('dl', { class: 'kv' },
-        h('dt', { text: 'Language model' }), h('dd', {}, h('span', { class: 'chip ' + (hl.model_available ? 'green' : 'amber'), text: hl.model_available ? 'Available' : 'Unavailable: code-only answers' })),
-        h('dt', { text: 'Semantic search' }), h('dd', {}, h('span', { class: 'chip ' + (hl.embeddings ? 'green' : 'amber'), text: hl.embeddings ? 'Embeddings loaded' : 'Keyword search only' })),
-        h('dt', { text: 'Scenario date' }), h('dd', { text: new Date(hl.scenario_date + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) }),
-        h('dt', { text: 'Model calls since start' }), h('dd', { class: 'tnum', text: `${num(hl.model_calls.calls)} live · ${num(hl.model_calls.cache_hits)} from cache · ${num(hl.model_calls.failures)} failed` }),
-        h('dt', { text: 'Unreadable documents' }), h('dd', {}, (hl.unreadable || []).length ? (hl.unreadable || []).map(u => h('div', { class: 'mono', text: u })) : 'None')))
-        : h('div', { style: 'padding:16px 20px' }, h('div', { class: 'callout red' }, icon('alert', 16), 'The health endpoint did not respond.')));
+    if (err || !ov) { body.replaceChildren(ErrorState(err || new Error('No data'), () => render())); return; }
+    const ex = ov.exposure || {};
+    const metrics = h('div', { class: 'metrics' },
+      MetricDisplay(isStaff() ? 'Total claims' : 'Your claims', num(ov.total), ov.scope),
+      MetricDisplay('Open', num(ov.open), 'Not yet settled or rejected'),
+      isStaff() ? MetricDisplay('Awaiting a Claims Manager', num(ov.awaiting_manager), 'Status "referred"', ov.awaiting_manager ? 'warning' : null) : MetricDisplay('Settled', num(ov.by_status.settled || 0), 'Paid claims'),
+      MetricDisplay('Approved, awaiting payment', inr(ex.approved_unpaid), `${num(ex.approved_unpaid_claims)} approved claim${ex.approved_unpaid_claims === 1 ? '' : 's'}`));
+    const statuses = STATUS_ORDER.filter(st => ov.by_status[st]);
+    const statusCard = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Claims by status' }), h('p', { text: `${ov.scope} · as of ${ov.scenario_date}` })),
+      h('button', { class: 'btn ghost sm', type: 'button', onclick: () => go('claims') }, 'Open the table')),
+      ov.total ? BarList(statuses.map(st => [StatusIndicator(st), ov.by_status[st]]), ov.total) : EmptyState('car', 'No claims to show', 'This identity has no claims in the database.'),
+      ov.total ? h('div', { class: 'pager' }, h('span', { text: 'By cause: ' + Object.entries(ov.by_cause || {}).map(([c, n]) => `${causeName(c)} ${num(n)}`).join(' · ') })) : null);
+    const months = (ov.by_month || []).slice(-12); const mmax = Math.max(1, ...months.map(m => m.n));
+    const monthCard = months.length > 1 ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Claims intimated per month' }), h('p', { text: 'By intimation date. The last column is the month in progress.' }))),
+      h('div', { class: 'cols', role: 'img', 'aria-label': months.map(m => `${m.month}: ${m.n}`).join(', ') }, months.map((m, i) => h('div', { class: 'col' + (i === months.length - 1 ? ' last' : '') }, h('b', { text: num(m.n) }), h('i', { style: `height:${(m.n / mmax) * 100}%` })))),
+      h('div', { class: 'cols-x', 'aria-hidden': 'true' }, months.map(m => h('span', { text: MONTHS_LONG[Number(m.month.slice(5, 7)) - 1].slice(0, 3) })))) : null;
+    const cityCard = (ov.by_city || []).length ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Loss cities' }), h('p', { text: 'Where the losses happened; the busiest eight' }))), BarList(ov.by_city.map(c => [c.city, c.n]), ov.total)) : null;
+    const exposure = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Payable exposure' }), h('p', { text: 'Summed from the claims and payments tables' }))),
+      h('div', { class: 'ledger' },
+        h('div', { class: 'k' }, h('strong', { text: 'Approved, awaiting payment' }), h('small', { text: `Payable amounts of ${num(ex.approved_unpaid_claims)} approved claims` })), h('div', { class: 'v', text: inr(ex.approved_unpaid) }),
+        h('div', { class: 'k' }, h('strong', { text: 'Paid to date' }), h('small', { text: `Payments on ${num(ex.paid_claims)} settled claims` })), h('div', { class: 'v', text: inr(ex.paid) }),
+        h('div', { class: 'k' }, h('strong', { text: 'Open garage estimates' }), h('small', { text: `${num(ex.open_estimate_claims)} claims not yet approved. Estimates, not payable amounts: depreciation and deductibles are not applied yet.` })), h('div', { class: 'v', style: 'color:var(--text-muted)', text: inr(ex.open_estimates) })));
+    const exceptions = (ov.exceptions || []).length ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Needs attention' }), h('p', { text: 'Exceptions in the records and in the data room' }))),
+      ov.exceptions.map(e => h('button', { class: 'list-row', type: 'button', onclick: () => e.page ? go(e.page) : go('claims', e.filter || {}) },
+        h('span', { class: 'count', style: e.count ? (e.key === 'referred' || e.key === 'fraud_open' ? 'color:var(--warning)' : '') : 'color:var(--text-faint)', text: num(e.count) }),
+        h('span', { class: 'txt' }, h('strong', { text: e.label }), h('small', { text: e.detail })), h('span', { class: 'chev' }, icon('chevron', 15))))) : null;
     const recent = myAudit().slice(-5).reverse();
     const activity = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Recent activity' }), h('p', { text: 'Your questions in this browser session' })), h('button', { class: 'btn ghost sm', type: 'button', onclick: () => go('audit') }, 'View all')),
-      recent.length ? h('div', {}, recent.map(a => h('div', { style: 'padding:10px 20px;border-bottom:1px solid var(--border);display:flex;gap:10px;align-items:flex-start' },
-        h('span', { class: 'chip ' + (a.outcome === 'declined' ? 'red' : a.outcome === 'not found' ? '' : 'green'), text: cap(a.outcome) }),
-        h('div', { style: 'min-width:0;flex:1' }, h('div', { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap', text: a.question }), h('div', { class: 'muted', style: 'font-size:12px', text: `${timeOf(a.time)} · ${ROLES[a.role] ? ROLES[a.role].label : a.role} · ${a.origin}` })))))
-        : emptyState('clock', 'No activity yet', 'Questions you ask in this session appear here. The service itself keeps no activity history.'));
-    bottom.replaceChildren(healthCard, activity);
+      recent.length ? recent.map(a => h('div', { class: 'list-row' }, h('span', { class: 'txt' }, h('strong', { style: 'font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', text: a.question }),
+        h('small', {}, StatusIndicator(a.outcome === 'declined' ? 'rejected' : a.outcome === 'not found' ? 'intimated' : 'settled', cap(a.outcome)), ` · ${timeOf(a.time)} · ${a.origin}`))))
+        : EmptyState('clock', 'No activity yet', 'Questions you ask in this session appear here. The service itself keeps no activity history.'));
+    const system = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'System' }), h('p', { text: 'From GET /health' })), h('button', { class: 'btn ghost sm', type: 'button', onclick: () => go('knowledge') }, 'Knowledge Base')),
+      hl ? h('div', { style: 'padding:14px 16px' }, h('dl', { class: 'kv' },
+        h('dt', { text: 'Language model' }), h('dd', {}, h('span', { class: 'status ' + (hl.model_available ? 'green' : 'amber'), text: hl.model_available ? 'Available' : 'Unavailable: code-only answers' })),
+        h('dt', { text: 'Search' }), h('dd', {}, h('span', { class: 'status ' + (hl.embeddings ? 'green' : 'amber'), text: hl.embeddings ? 'Keyword and embeddings' : 'Keyword only' })),
+        h('dt', { text: 'Knowledge base' }), h('dd', { class: 'tnum', text: `${num(hl.documents)} documents · ${num(hl.chunks)} passages · ${num((hl.unreadable || []).length)} unreadable` })))
+        : h('div', { style: 'padding:14px 16px' }, h('div', { class: 'callout red' }, icon('alert', 16), 'The health endpoint did not respond.')));
+    body.replaceChildren(metrics, h('div', { class: 'grid g-main', style: 'margin-top:16px' },
+      h('div', { class: 'grid' }, statusCard, monthCard, cityCard), h('div', { class: 'grid' }, exposure, exceptions, activity, system)));
   }
 
   // ---------------------------------------------------------------- Claims Explorer
   const CLAIM_RE = /CL[-\s]?(\d{2})[-\s]?(\d{7})/i;
+  const claimsFilter = { q: '', status: '', cause: '', city: '', fraud: '', page: 1 };
   function pageClaims(view) {
-    const page = h('div', { class: 'page' }, pageHead('Claims Explorer', 'Look up one claim by its ID. Everything shown is read from the claims database and worked out under the policy that governs the claim. Nothing here can change a claim.'));
-    const input = h('input', { class: 'input', style: 'flex:1;min-width:220px', placeholder: 'Claim ID, for example CL-26-0004802', value: current.params.id || '', 'aria-label': 'Claim ID', autocomplete: 'off' });
-    const result = h('div', { style: 'margin-top:16px' });
-    const run = () => { const m = input.value.match(CLAIM_RE); if (!m) { toast('Enter a claim ID in the form CL-26-0004802.', true); input.focus(); return; } go('claims', { id: `CL-${m[1]}-${m[2]}` }); };
-    const examples = state.role === 'customer' ? ['CL-26-0001231'] : ['CL-26-0004802', 'CL-26-0003895', 'CL-26-0002389', 'CL-26-0004501', 'CL-26-0002255'];
-    page.append(h('div', { class: 'card pad' }, h('form', { class: 'toolbar', onsubmit: e => { e.preventDefault(); run(); } }, input, h('button', { class: 'btn primary', type: 'submit' }, icon('search', 16), 'Look up')),
-      h('div', { class: 'toolbar', style: 'margin-top:12px' }, h('span', { class: 'muted', style: 'font-size:12.5px', text: 'Claims from the hackathon scenarios:' }), examples.map(id => h('button', { class: 'btn sm', type: 'button', onclick: () => go('claims', { id }) }, id)))), result);
-    view.append(page);
-    if (current.params.id) loadClaim(current.params.id, result, page); else result.append(h('div', { class: 'card' }, emptyState('car', 'Look up a claim', 'Enter a claim ID to see its status, the payable amount with every step, who may approve it and whether it was intimated on time, each with the clause that decides it.')));
+    if (current.params.id) return ClaimSummary(view, current.params.id);
+    for (const k of ['status', 'cause', 'city', 'fraud', 'q']) if (k in current.params) { claimsFilter[k] = current.params[k]; claimsFilter.page = 1; }
+    if (Object.keys(current.params).length) { history.replaceState(null, '', '#/claims'); current.params = {}; }
+    const page = h('div', { class: 'page' }, PageHeader('Claims Explorer', isStaff() ? 'Every claim this role may see, read live from the claims database. Open a claim for its status, payable amount, approval authority and deadline. Nothing here can change a claim.' : 'Your own claims, read live from the claims database. Open one for its status and what it will pay.'));
+    const holder = h('div', { class: 'card' }, LoadingState(360));
+    page.append(holder); view.append(page);
+    loadClaimsTable(holder, page);
   }
-  async function loadClaim(id, result, page) {
-    result.replaceChildren(h('div', { class: 'grid g2' }, skeleton(170), skeleton(170)), h('div', { style: 'margin-top:16px' }, skeleton(240)));
+  async function loadClaimsTable(holder, page) {
+    let data;
+    try { data = await post('/workspace/claims', { user: who(), ...claimsFilter, size: 25 }); } catch (e) { if (page.isConnected) holder.replaceChildren(ErrorState(e, () => loadClaimsTable(holder, page))); return; }
+    if (!page.isConnected) return;
+    const refresh = () => { claimsFilter.page = 1; loadClaimsTable(holder, page); };
+    const opt = (v, t, cur) => h('option', { value: v, text: t, selected: v === cur ? true : null });
+    const search = h('input', { class: 'input', type: 'search', style: 'width:230px', placeholder: 'Claim, policy or garage ID', value: claimsFilter.q, 'aria-label': 'Search claims by claim, policy or garage ID', autocomplete: 'off' });
+    const form = h('form', { class: 'toolbar', onsubmit: e => { e.preventDefault(); const v = search.value.trim(); const m = v.match(CLAIM_RE); if (m && v.replace(CLAIM_RE, '').trim() === '') { go('claims', { id: `CL-${m[1]}-${m[2]}` }); return; } claimsFilter.q = v; refresh(); } },
+      search, h('button', { class: 'btn', type: 'submit' }, icon('search', 15), 'Search'),
+      h('select', { class: 'select', 'aria-label': 'Filter by status', onchange: e => { claimsFilter.status = e.target.value; refresh(); } }, opt('', 'All statuses', claimsFilter.status), data.statuses.map(st => opt(st, cap(st), claimsFilter.status))),
+      h('select', { class: 'select', 'aria-label': 'Filter by cause', onchange: e => { claimsFilter.cause = e.target.value; refresh(); } }, opt('', 'All causes', claimsFilter.cause), opt('flood', 'Flood, any', claimsFilter.cause), data.causes.map(c => opt(c, causeName(c), claimsFilter.cause))),
+      data.cities.length ? h('select', { class: 'select', 'aria-label': 'Filter by loss city', onchange: e => { claimsFilter.city = e.target.value; refresh(); } }, opt('', 'All cities', claimsFilter.city), data.cities.map(c => opt(c, c, claimsFilter.city))) : null,
+      state.role === 'claims_manager' ? h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: claimsFilter.fraud === '1' ? true : null, onchange: e => { claimsFilter.fraud = e.target.checked ? '1' : ''; refresh(); } }), 'Fraud flag only') : null,
+      (claimsFilter.q || claimsFilter.status || claimsFilter.cause || claimsFilter.city || claimsFilter.fraud) ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { Object.assign(claimsFilter, { q: '', status: '', cause: '', city: '', fraud: '', page: 1 }); loadClaimsTable(holder, page); } }, 'Clear filters') : null);
+    const columns = [
+      { label: 'Claim', mono: true, nowrap: true, render: r => r.claim_no },
+      { label: 'Status', render: r => StatusIndicator(r.status) },
+      { label: 'Cause', nowrap: true, render: r => causeName(r.cause) },
+      { label: 'Loss city', key: 'loss_city' },
+      { label: 'Loss date', nowrap: true, render: r => shortDate(r.loss_date) },
+      { label: 'Intimated', nowrap: true, render: r => shortDate(r.intimation_date) },
+      { label: 'Vehicle', render: r => `${r.make} ${r.model}` },
+      { label: 'Estimate', num: true, render: r => inr(r.estimate_amount) },
+      { label: 'Payable', num: true, render: r => r.payable_amount == null ? null : inr(r.payable_amount) },
+    ];
+    if (state.role === 'claims_manager') columns.push({ label: 'Fraud flag', render: r => r.fraud_flag ? h('span', { class: 'chip red', text: 'Flagged' }) : null });
+    const pages = Math.max(1, Math.ceil(data.total / data.size));
+    const from = data.total ? (data.page - 1) * data.size + 1 : 0, to = Math.min(data.total, data.page * data.size);
+    holder.replaceChildren(h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: `${num(data.total)} claim${data.total === 1 ? '' : 's'}` }), h('p', { text: data.scope + ' · newest intimation first · payable shows once a claim is approved' })), form),
+      DataTable({ columns, rows: data.rows, onRow: r => go('claims', { id: r.claim_no }),
+        empty: EmptyState('search', 'No claims match', (claimsFilter.q || claimsFilter.status || claimsFilter.cause || claimsFilter.city || claimsFilter.fraud) ? 'No claim this role may see matches these filters. Clear a filter or search for a different ID.' : 'There are no claims to show for this identity.') }),
+      data.total ? h('div', { class: 'pager' }, h('span', { class: 'tnum', text: `${num(from)} to ${num(to)} of ${num(data.total)}` }), h('div', { class: 'toolbar' },
+        h('button', { class: 'btn sm', type: 'button', disabled: data.page <= 1 ? true : null, onclick: () => { claimsFilter.page = data.page - 1; loadClaimsTable(holder, page); } }, 'Previous'),
+        h('span', { class: 'tnum', text: `Page ${data.page} of ${pages}` }),
+        h('button', { class: 'btn sm', type: 'button', disabled: data.page >= pages ? true : null, onclick: () => { claimsFilter.page = data.page + 1; loadClaimsTable(holder, page); } }, 'Next'))) : null);
+  }
+  const shortDate = iso => { const d = new Date(String(iso) + 'T00:00:00'); return isNaN(d) ? String(iso || '') : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); };
+  async function ClaimSummary(view, id) {
+    const m = String(id).match(CLAIM_RE); id = m ? `CL-${m[1]}-${m[2]}` : id;
+    const page = h('div', { class: 'page' }, PageHeader('Claim ' + id, 'Status, intimation deadline, payable amount and approval authority, each worked out in code under the wording that governs the policy.',
+      h('button', { class: 'btn', type: 'button', onclick: () => go('claims') }, icon('left', 15), 'All claims'),
+      h('button', { class: 'btn accent', type: 'button', onclick: () => { go('copilot'); setTimeout(() => { const ta = $('#composer-input'); if (ta) { ta.value = `On claim ${id}: `; ta.focus(); } }, 80); } }, icon('spark', 16), 'Ask Copilot about this claim')));
+    const result = h('div', {}, h('div', { class: 'grid g2' }, LoadingState(190), LoadingState(190)), h('div', { style: 'margin-top:16px' }, LoadingState(280)));
+    page.append(result); view.append(page);
     const mine = state.role === 'customer' ? 'my ' : '';
-    const questions = [['status', `What is the status of ${mine}claim ${id}?`], ['payable', `Work out the payable amount on ${mine}claim ${id} under the policy terms.`],
-      ['approver', `Who has the authority to approve the payable amount on ${mine}claim ${id}?`], ['deadline', `Was ${mine}claim ${id} intimated on time?`]];
+    const questions = [['status', `What is the status of ${mine}claim ${id}?`], ['deadline', `Was ${mine}claim ${id} intimated on time?`],
+      ['payable', `Work out the payable amount on ${mine}claim ${id} under the policy terms.`], ['approver', `Who has the authority to approve the payable amount on ${mine}claim ${id}?`]];
     const got = {};
     try {
       for (const [key, q] of questions) {
@@ -681,17 +779,14 @@
         got[key] = data;
         if (data.refused || data.value === 'not_found') break;
       }
-    } catch (e) { if (page.isConnected) result.replaceChildren(errorCard(e, () => loadClaim(id, result, page))); return; }
+    } catch (e) { if (page.isConnected) result.replaceChildren(ErrorState(e, () => render())); return; }
     if (!page.isConnected) return;
     const first = got.status;
-    if (first && first.refused) { result.replaceChildren(h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', { text: id }), h('span', { class: 'chip red', text: 'Access declined' })), h('div', { style: 'padding:16px 20px' }, answerCard(first, { bare: true })))); return; }
-    if (first && first.value === 'not_found') { result.replaceChildren(h('div', { class: 'card' }, emptyState('search', `No claim ${id}`, first.answer))); return; }
-    const section = (title, data) => data ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', { text: title }), h('span', { class: 'chip blue', text: 'Worked out in code' })), h('div', { style: 'padding:14px' }, answerCard(data, { bare: true }))) : null;
-    result.replaceChildren(
-      h('div', { class: 'toolbar', style: 'justify-content:space-between;margin-bottom:12px' }, h('h2', { style: 'font-size:18px', text: 'Claim ' + id }),
-        h('button', { class: 'btn', type: 'button', onclick: () => { go('copilot'); setTimeout(() => { const ta = $('#composer-input'); if (ta) { ta.value = `On claim ${id}: `; ta.focus(); } }, 60); } }, icon('spark', 16), 'Ask Copilot about this claim')),
-      h('div', { class: 'grid g2' }, section('Status', got.status), section('Intimation deadline', got.deadline)),
-      h('div', { class: 'grid', style: 'margin-top:16px' }, section('Payable amount', got.payable), section('Approval authority', got.approver)));
+    if (first && first.refused) { result.replaceChildren(SectionTitle('Access declined', 'The service did not share this claim with this identity'), answerCard(first, { bare: true })); return; }
+    if (first && first.value === 'not_found') { result.replaceChildren(h('div', { class: 'card' }, EmptyState('search', `No claim ${id}`, first.answer, h('button', { class: 'btn', type: 'button', onclick: () => go('claims') }, 'Back to all claims')))); return; }
+    const section = (title, sub, data) => data ? h('div', {}, SectionTitle(title, sub), answerCard(data, { bare: true })) : null;
+    result.replaceChildren(h('div', { class: 'grid g2' }, section('Status', 'From the claims table', got.status), section('Intimation deadline', 'Wording clause F1, and any relief circular in force', got.deadline)),
+      section('Payable amount', 'Clause C8 order: parts less depreciation, plus labour, less deductibles', got.payable), section('Approval authority', 'SOP section 5, as varied by any circular in force', got.approver));
   }
 
   // ---------------------------------------------------------------- Policy Intelligence and Knowledge Base
@@ -700,111 +795,135 @@
     return state.knowledge;
   }
   function restrictedCard() {
-    return h('div', { class: 'card' }, emptyState('shield', 'Available to claims staff', 'The registers and the document inventory are internal to the claims desk. You can still ask the AI Copilot what your policy covers; it answers from the wording that governs your policy.',
-      h('button', { class: 'btn primary', type: 'button', onclick: () => go('copilot') }, icon('spark', 16), 'Ask AI Copilot')));
+    return h('div', { class: 'card' }, EmptyState('shield', 'Available to claims staff', 'The registers and the document inventory are internal to the claims desk. You can still ask the AI Copilot what your policy covers; it answers from the wording that governs your policy.',
+      h('button', { class: 'btn accent', type: 'button', onclick: () => go('copilot') }, icon('spark', 16), 'Ask AI Copilot')));
   }
   const RULE_TOPICS = [['Intimation deadline', 'How soon must an own-damage claim be intimated?'], ['Depreciation', 'What depreciation applies to plastic parts?'], ['Deductibles', 'What is the compulsory deductible for a 1,600 cc car?'],
     ['Nil Depreciation', 'How many claims a year does the Nil Depreciation add-on cover?'], ['Towing', 'What is the towing limit within a Metro City?'], ['Survey', 'When must a claim be surveyed physically?'],
     ['Approval authority', 'Up to what payable amount can a Claims Executive approve?'], ['No Claim Bonus', 'What happens to the No Claim Bonus after a paid claim?']];
   async function pagePolicy(view) {
-    const page = h('div', { class: 'page' }, pageHead('Policy Intelligence', 'Which rule is in force. The wording a policy follows is picked by its start date; circulars and endorsements change rules for a period, and are tracked here as issued, withdrawn or only proposed.'));
-    const body = h('div', { class: 'grid' }, skeleton(150), skeleton(260)); page.append(body); view.append(page);
-    const topics = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Ask about a rule' }), h('p', { text: 'Opens the AI Copilot with the question' }))),
-      h('div', { class: 'toolbar', style: 'padding:14px 20px' }, RULE_TOPICS.map(([t, q]) => h('button', { class: 'btn sm', type: 'button', title: q, onclick: () => go('copilot', { q }) }, t))));
+    const page = h('div', { class: 'page' }, PageHeader('Policy Intelligence', 'Which rule is in force. The wording a policy follows is picked by its start date; circulars and endorsements change rules for a period, and are tracked here as issued, withdrawn or only proposed.'));
+    const body = h('div', {}, LoadingState(220), h('div', { style: 'height:16px' }), LoadingState(260)); page.append(body); view.append(page);
+    const topics = h('div', {}, SectionTitle('Ask about a rule', 'Opens the AI Copilot with the question'), h('div', { class: 'toolbar' }, RULE_TOPICS.map(([t, q]) => h('button', { class: 'btn sm', type: 'button', title: q, onclick: () => go('copilot', { q }) }, t))));
     if (!isStaff()) { body.replaceChildren(restrictedCard(), topics); return; }
-    let k; try { k = await loadKnowledge(); } catch (e) { if (page.isConnected) body.replaceChildren(errorCard(e, () => render())); return; }
+    let k; try { k = await loadKnowledge(); } catch (e) { if (page.isConnected) body.replaceChildren(ErrorState(e, () => render())); return; }
     if (!page.isConnected) return;
-    const wordings = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Policy wording versions' }), h('p', { text: 'Clause A1 of each wording says which policies it applies to, by start date' }))),
-      h('div', { class: 'grid g3', style: 'padding:16px 20px' }, k.wordings.map(w => h('div', { class: 'stat' + (w.current ? ' hit' : '') }, h('small', { text: w.current ? 'Current wording for new policies' : 'Still governs policies that started in its period' }),
-        h('b', { text: 'Version ' + w.version }), h('div', { class: 'muted', style: 'font-size:12.5px;margin-top:4px', text: w.to === 'onwards' ? `Policies starting on or after ${w.from}` : `Policies starting ${w.from} to ${w.to}` }),
-        h('div', { class: 'row', style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:8px' }, h('span', { class: 'chip outline', text: 'Intimation: ' + w.intimation_limit }), h('span', { class: 'chip outline', text: w.consumables_cap ? 'Consumables cap ' + inr(w.consumables_cap) : 'Consumables in full' })),
-        h('div', { class: 'src-file', style: 'margin-top:8px', text: w.file })))));
-    const endo = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Endorsements to the Motor Claims Manual' }), h('p', { text: `Annexure C, as of ${k.as_of}. Only an approved endorsement past its effective date is in force.` }))),
-      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['No.', 'Amends', 'Change', 'Effective', 'Status'].map(t => h('th', { text: t })))),
-        h('tbody', {}, k.endorsements.map(e => h('tr', {}, h('td', { class: 'mono', text: e.no }), h('td', { text: e.amends }), h('td', { text: e.change }), h('td', { style: 'white-space:nowrap', text: e.effective }),
-          h('td', {}, h('span', { class: 'chip ' + (e.in_force ? 'green' : /withdrawn/i.test(e.stated_status) ? '' : 'amber'), text: e.in_force ? 'In force' : e.stated_status }))))))));
+    const W = k.wordings;
+    const pct = v => v === null || v === undefined ? '—' : v === 0 ? 'Nil' : v + '%';
+    const ded = (w, first) => { const dd = w.deductibles || []; const d0 = first ? dd.find(x => x.up_to_cc) : dd.find(x => !x.up_to_cc); return d0 ? inr(d0.amount) : '—'; };
+    const rows = [
+      ['Applies to policies starting', w => w.to === 'onwards' ? `On or after ${w.from}` : `${w.from} to ${w.to}`],
+      ['Intimation limit (clause F1)', w => w.intimation_limit],
+      ['Plastic, rubber and nylon parts', w => pct(w.plastic_pct)], ['Tyres, tubes and batteries', w => pct(w.tyre_pct)], ['Fibreglass components', w => pct(w.fibreglass_pct)], ['Glass', w => pct(w.glass_pct)],
+      ['Compulsory deductible, up to 1,500 cc', w => ded(w, true)], ['Compulsory deductible, above 1,500 cc', w => ded(w, false)],
+      ['Consumables add-on pays (clause C4A)', w => w.consumables_cap ? 'Up to ' + inr(w.consumables_cap) + ' a claim' : 'In full'],
+      ['Total loss when repairs exceed (clause C7)', w => w.total_loss_pct + '% of the insured value'],
+      ['Document', w => h('span', { class: 'mono', style: 'overflow-wrap:anywhere', text: w.file })],
+    ];
+    const compare = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Policy wording versions compared' }), h('p', { text: 'Read from each wording\'s clauses and schedules. Values that differ from the previous version are in bold.' }))),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'compare' }, h('thead', {}, h('tr', {}, h('th', { text: 'Term' }), W.map(w => h('th', { class: w.current ? 'cur' : null }, 'Version ' + w.version, w.current ? ' · current' : '')))),
+        h('tbody', {}, rows.map(([label, fn]) => h('tr', {}, h('td', { text: label }), W.map((w, i) => { const v = fn(w); const prev = i ? fn(W[i - 1]) : null; const changed = i > 0 && typeof v === 'string' && typeof prev === 'string' && v !== prev && label !== 'Applies to policies starting'; return h('td', { class: [w.current ? 'cur' : '', changed ? 'diff' : ''].join(' ').trim() || null }, v); })))))),
+      (k.addenda || []).length ? h('div', { class: 'pager' }, h('span', { text: k.addenda.map(a => `Rate card addendum: for policies starting on or after ${a.from}, plastic parts ${pct(a.plastic_pct)} and fibreglass ${pct(a.fibreglass_pct)} (${a.file}).`).join(' ') })) : null);
+    const endo = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Endorsement register' }), h('p', { text: `Motor Claims Manual, Annexure C, as of ${k.as_of}. Only an approved endorsement past its effective date is in force.` }))),
+      DataTable({ rows: k.endorsements, columns: [{ label: 'No.', mono: true, key: 'no' }, { label: 'Amends', key: 'amends' }, { label: 'Change', key: 'change' }, { label: 'Effective', nowrap: true, key: 'effective' },
+        { label: 'Status', nowrap: true, render: e => h('span', { class: 'status ' + (e.in_force ? 'green' : /withdrawn/i.test(e.stated_status) ? 'steel' : 'amber'), text: e.in_force ? 'In force' : e.stated_status }) }] }));
     let filter = 'all';
-    const circBody = h('tbody');
-    const drawCirc = () => circBody.replaceChildren(...k.circulars.filter(c => filter === 'all' || (filter === 'in' ? c.in_force : !c.in_force)).map(c => h('tr', {},
-      h('td', { class: 'mono', style: 'white-space:nowrap', text: c.number }), h('td', { style: 'white-space:nowrap', text: c.date }), h('td', {}, c.subject, c.scanned ? h('span', { class: 'chip outline', style: 'margin-left:8px', text: 'Scanned' }) : null, c.type !== 'Circular' ? h('span', { class: 'chip outline', style: 'margin-left:8px', text: c.type }) : null),
-      h('td', {}, h('span', { class: 'chip ' + (c.in_force ? 'green' : ''), text: c.in_force ? 'In force' : 'No effect' }), h('div', { class: 'muted', style: 'font-size:12px;margin-top:4px;max-width:44ch', text: c.status_note })))));
+    const circHolder = h('div');
+    const relation = c => [c.withdrawn_by ? `Withdrawn by ${c.withdrawn_by}${c.withdrawn_on ? ' from ' + c.withdrawn_on : ''}` : '', (c.withdraws || []).length ? 'Withdraws ' + c.withdraws.join(', ') : '',
+      c.lapses_on ? `Lapses ${c.lapses_on}` : '', (c.refers_to || []).filter(x => !(c.withdraws || []).includes(x)).length ? 'Refers to ' + c.refers_to.filter(x => !(c.withdraws || []).includes(x)).join(', ') : ''].filter(Boolean).join(' · ');
+    const drawCirc = () => circHolder.replaceChildren(DataTable({ rows: k.circulars.filter(c => filter === 'all' || (filter === 'in' ? c.in_force : !c.in_force)),
+      columns: [{ label: 'Number', mono: true, nowrap: true, key: 'number' }, { label: 'Date', nowrap: true, key: 'date' },
+        { label: 'Subject', render: c => h('span', {}, c.subject, c.scanned ? h('span', { class: 'chip', style: 'margin-left:8px', text: 'Scanned' }) : null, c.type !== 'Circular' ? h('span', { class: 'chip', style: 'margin-left:8px', text: c.type }) : null) },
+        { label: 'Relationship', render: c => relation(c) || null },
+        { label: 'Status today', nowrap: true, render: c => h('span', { class: 'status ' + (c.in_force ? 'green' : 'steel'), text: c.in_force ? 'In force' : 'No effect' }) }] }));
     const seg = h('div', { class: 'seg' }, [['all', 'All'], ['in', 'In force'], ['out', 'No effect']].map(([v, t]) => h('button', { type: 'button', class: v === 'all' ? 'on' : '', onclick: e => { filter = v; [...seg.children].forEach(b => b.classList.remove('on')); e.currentTarget.classList.add('on'); drawCirc(); } }, t)));
-    const circ = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: `Circulars and regional memos · ${k.circulars.length}` }), h('p', { text: 'A later circular prevails; a withdrawn or lapsed one has no effect (Motor Claims Manual, section 2)' })), seg),
-      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Number', 'Date', 'Subject', 'Status today'].map(t => h('th', { text: t })))), circBody)));
+    const circ = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: `Circulars and regional memos · ${k.circulars.length}` }), h('p', { text: 'A later circular prevails; a withdrawn or lapsed one has no effect (Motor Claims Manual, section 2)' })), seg), circHolder);
     drawCirc();
     const garages = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Cashless network changes' }), h('p', { text: `${k.garages_listed} garages in the register as of ${k.garage_register_as_of}; later weekly bulletins change it` }))),
-      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Garage', 'From', 'Change', 'Bulletin'].map(t => h('th', { text: t })))),
-        h('tbody', {}, k.garage_changes.map(g => h('tr', {}, h('td', { class: 'mono', text: g.garage }), h('td', { style: 'white-space:nowrap', text: g.date }),
-          h('td', {}, h('span', { class: 'chip ' + (g.cashless ? 'green' : 'amber'), text: g.cashless ? 'Back in or joined the network' : 'Suspended' }), g.corrected ? h('span', { class: 'chip outline', style: 'margin-left:6px', text: 'Date corrected by a later bulletin' }) : null), h('td', { class: 'mono', text: g.source })))))));
-    body.replaceChildren(topics, wordings, endo, circ, garages);
+      DataTable({ rows: k.garage_changes, columns: [{ label: 'Garage', mono: true, key: 'garage' }, { label: 'From', nowrap: true, key: 'date' },
+        { label: 'Change', render: g => h('span', {}, h('span', { class: 'status ' + (g.cashless ? 'green' : 'amber'), text: g.cashless ? 'Back in or joined the network' : 'Suspended' }), g.corrected ? h('span', { class: 'chip', style: 'margin-left:8px', text: 'Date corrected by a later bulletin' }) : null) },
+        { label: 'Bulletin', mono: true, key: 'source' }] }));
+    body.replaceChildren(h('div', { class: 'grid' }, compare, endo, circ, garages), topics);
   }
   const FLAG_LABEL = { text_layer_mismatch: 'Hidden text layer disagrees with the scan', tracked_changes: 'Tracked changes not accepted', hidden_sheets: 'Hidden sheets read', formulas_computed: 'Formulas calculated', protected: 'Password-protected', damaged: 'Damaged file', has_image_text: 'Text read from an image' };
   const MODALITY = { text_pdf: 'Text PDF', scan_pdf: 'Scanned PDF', image: 'Image', audio: 'Audio', docx: 'Word', xlsx: 'Excel', csv: 'CSV', markdown: 'Markdown', other: 'Other' };
   async function pageKnowledge(view) {
-    const page = h('div', { class: 'page' }, pageHead('Knowledge Base', 'What the assistant read from LaneSure\'s data room when it started, and how each file was read. This is an index, not a document management system: files are not added or edited here.'));
-    const tiles = h('div', { class: 'grid g4' }, skeleton(), skeleton(), skeleton(), skeleton()); const rest = h('div', { style: 'margin-top:16px' }, skeleton(300));
-    page.append(tiles, rest); view.append(page);
+    const page = h('div', { class: 'page' }, PageHeader('Knowledge Base', 'What the assistant read from LaneSure\'s data room when it started, and how each file was read. This is an index, not a document management system: files are not added or edited here.'));
+    const body = h('div', {}, LoadingState(86), h('div', { style: 'height:16px' }), LoadingState(320)); page.append(body); view.append(page);
     const hl = await loadHealth(); if (!page.isConnected) return;
-    if (!hl) { tiles.replaceWith(errorCard(state.healthError || new Error('Health unavailable'), () => render())); rest.remove(); return; }
-    const tile = (label, value, sub) => h('div', { class: 'card metric' }, h('div', { class: 'label', text: label }), h('div', { class: 'num', text: value }), h('div', { class: 'sub', text: sub }));
-    tiles.replaceChildren(tile('Documents indexed', num(hl.documents), Object.entries(hl.by_kind).map(([k, n]) => `${n} ${MODALITY[k] || k}`).join(' · ')),
-      tile('Clauses and passages', num(hl.chunks), 'One per clause, section, endorsement, paragraph or sheet'),
-      tile('Unreadable', num((hl.unreadable || []).length), (hl.unreadable || []).length ? 'Reported as unreadable, never guessed at' : 'Every file was read'),
-      tile('Search', hl.embeddings ? 'Hybrid' : 'Keyword', hl.embeddings ? 'Keyword and embeddings, fused' : 'Embeddings unavailable'));
-    if (!isStaff()) { rest.replaceChildren(restrictedCard()); return; }
-    let k; try { k = await loadKnowledge(); } catch (e) { if (page.isConnected) rest.replaceChildren(errorCard(e, () => render())); return; }
+    if (!hl) { body.replaceChildren(ErrorState(state.healthError || new Error('Health unavailable'), () => render())); return; }
+    const unread = (hl.unreadable || []).length;
+    const metrics = h('div', { class: 'metrics' }, MetricDisplay('Documents indexed', num(hl.documents), `${hl.documents - unread} readable`), MetricDisplay('Passages', num(hl.chunks), 'One per clause, section, endorsement, paragraph or sheet'),
+      MetricDisplay('Unreadable', num(unread), unread ? 'Reported, never guessed at' : 'Every file was read', unread ? 'warning' : null), MetricDisplay('Search', hl.embeddings ? 'Hybrid' : 'Keyword', hl.embeddings ? 'Keyword and embeddings, fused' : 'Embeddings unavailable'));
+    const formats = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Files by format' }), h('p', { text: 'Each format has its own loader' }))),
+      BarList(Object.entries(hl.by_kind).sort((a, b) => b[1] - a[1]).map(([kind, n]) => [MODALITY[kind] || kind, n]), hl.documents));
+    if (!isStaff()) { body.replaceChildren(metrics, h('div', { style: 'height:16px' }), restrictedCard()); return; }
+    let k; try { k = await loadKnowledge(); } catch (e) { if (page.isConnected) body.replaceChildren(metrics, h('div', { style: 'height:16px' }), ErrorState(e, () => render())); return; }
     if (!page.isConnected) return;
+    const flagged = k.documents.filter(d => d.unreadable || d.flags.some(f => ['text_layer_mismatch', 'tracked_changes', 'protected', 'damaged'].includes(f)));
+    const report = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Reading exceptions' }), h('p', { text: 'Files that could not be read, or that needed special handling' }))),
+      flagged.length ? flagged.map(d => h('div', { class: 'list-row' }, h('span', { class: 'txt' }, h('strong', { class: 'mono', style: 'font-weight:500;overflow-wrap:anywhere', text: d.file }),
+        h('small', {}, d.unreadable ? h('span', { class: 'status amber', text: 'Unreadable' }) : h('span', { class: 'status blue', text: d.flags.map(f => FLAG_LABEL[f] || f).join(', ') }), ' · ', d.read_notes.join(' ') || d.status_note))))
+        : EmptyState('check', 'No exceptions', 'Every file was read without special handling.'));
     let text = '', type = '', status = 'all';
     const types = [...new Set(k.documents.map(d => d.type))].sort();
     const tbody = h('tbody'); const count = h('p');
     const draw = () => {
       const rows = k.documents.filter(d => (!text || (d.file + ' ' + d.type + ' ' + d.folder).toLowerCase().includes(text)) && (!type || d.type === type) && (status === 'all' || (status === 'in' ? d.status === 'In force' : d.status !== 'In force')));
-      count.textContent = `${rows.length} of ${k.documents.length} documents`;
+      count.textContent = `${rows.length} of ${k.documents.length} documents · select a row for how it was read`;
       tbody.replaceChildren(...(rows.length ? rows.flatMap(d => {
-        const detail = h('tr', { hidden: true }, h('td', { colspan: '5', style: 'background:#FBFCFD' }, h('dl', { class: 'kv' },
+        const detail = h('tr', { hidden: true }, h('td', { colspan: '5', style: 'background:#FAFBF9' }, h('dl', { class: 'kv' },
           h('dt', { text: 'Folder' }), h('dd', { class: 'mono', text: d.folder || '(top level)' }),
           h('dt', { text: 'How it was read' }), h('dd', { text: d.read_notes.length ? d.read_notes.join(' ') : 'Read as text; nothing unusual.' }),
           h('dt', { text: 'Status' }), h('dd', { text: d.status + (d.status_note ? '. ' + d.status_note : '. May be cited as a rule according to its authority.') }),
-          h('dt', { text: 'Indexed as' }), h('dd', { text: `${d.chunks} clause(s) or passage(s)` + (d.restricted ? ' · restricted to Claims Managers' : '') }))));
+          h('dt', { text: 'Indexed as' }), h('dd', { text: `${d.chunks} passage(s)` + (d.restricted ? ' · restricted to Claims Managers' : '') }))));
         const row = h('tr', { class: 'rowbtn', tabindex: '0', onclick: () => { detail.hidden = !detail.hidden; }, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); detail.hidden = !detail.hidden; } } },
-          h('td', {}, h('div', { class: 'mono', style: 'overflow-wrap:anywhere', text: d.file }), h('div', { style: 'display:flex;gap:5px;flex-wrap:wrap;margin-top:5px' }, d.flags.map(f => h('span', { class: 'chip ' + (f === 'text_layer_mismatch' || f === 'damaged' ? 'amber' : 'outline'), text: FLAG_LABEL[f] || f })), d.restricted ? h('span', { class: 'chip outline', text: 'Restricted' }) : null)),
-          h('td', { text: d.type }), h('td', { text: MODALITY[d.modality] || d.modality }), h('td', { class: 'tnum', text: num(d.chunks) }),
-          h('td', {}, h('span', { class: 'chip ' + (d.unreadable ? 'amber' : d.status === 'In force' ? 'green' : ''), text: d.unreadable ? 'Unreadable' : d.status })));
+          h('td', {}, h('div', { class: 'mono', style: 'overflow-wrap:anywhere', text: d.file }), d.flags.length || d.restricted ? h('div', { style: 'display:flex;gap:5px;flex-wrap:wrap;margin-top:5px' }, d.flags.map(f => h('span', { class: 'chip ' + (f === 'text_layer_mismatch' || f === 'damaged' ? 'amber' : ''), text: FLAG_LABEL[f] || f })), d.restricted ? h('span', { class: 'chip', text: 'Restricted' }) : null) : null),
+          h('td', { text: d.type }), h('td', { text: MODALITY[d.modality] || d.modality }), h('td', { class: 'n', text: num(d.chunks) }),
+          h('td', { style: 'white-space:nowrap' }, h('span', { class: 'status ' + (d.unreadable ? 'amber' : d.status === 'In force' ? 'green' : 'steel'), text: d.unreadable ? 'Unreadable' : d.status })));
         return [row, detail];
-      }) : [h('tr', {}, h('td', { colspan: '5' }, emptyState('search', 'No documents match', 'Change the search or the filters.')))]));
+      }) : [h('tr', {}, h('td', { colspan: '5' }, EmptyState('search', 'No documents match', 'Change the search or the filters.')))]));
     };
     const seg = h('div', { class: 'seg' }, [['all', 'All'], ['in', 'In force'], ['out', 'No effect']].map(([v, t]) => h('button', { type: 'button', class: v === 'all' ? 'on' : '', onclick: e => { status = v; [...seg.children].forEach(b => b.classList.remove('on')); e.currentTarget.classList.add('on'); draw(); } }, t)));
-    rest.replaceChildren(h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Document inventory' }), count),
-      h('div', { class: 'toolbar' }, h('input', { class: 'input', style: 'width:200px', type: 'search', placeholder: 'Filter by name', 'aria-label': 'Filter documents by name', oninput: e => { text = e.target.value.trim().toLowerCase(); draw(); } }),
+    const library = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Document library' }), count),
+      h('div', { class: 'toolbar' }, h('input', { class: 'input', style: 'width:190px', type: 'search', placeholder: 'Filter by name', 'aria-label': 'Filter documents by name', oninput: e => { text = e.target.value.trim().toLowerCase(); draw(); } }),
         h('select', { class: 'select', 'aria-label': 'Filter by type', onchange: e => { type = e.target.value; draw(); } }, h('option', { value: '', text: 'All types' }), types.map(t => h('option', { value: t, text: t }))), seg)),
-      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Document', 'Type', 'Format', 'Passages', 'Status'].map(t => h('th', { text: t })))), tbody))));
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Document', 'Type', 'Format', 'Passages', 'Status'].map((t, i) => h('th', { class: i === 3 ? 'n' : null, text: t })))), tbody)));
     draw();
+    body.replaceChildren(metrics, h('div', { class: 'grid g-main', style: 'margin-top:16px' }, report, formats), h('div', { style: 'height:16px' }), library);
   }
 
-  // ---------------------------------------------------------------- Audit and Settings
+  // ---------------------------------------------------------------- Audit & Activity
   function pageAudit(view) {
     const mine = myAudit();
     const exportBtn = h('button', { class: 'btn', type: 'button', disabled: mine.length ? null : true, onclick: () => {
       const blob = new Blob([JSON.stringify(mine.map(a => ({ ...a, time: new Date(a.time).toISOString() })), null, 2)], { type: 'application/json' });
       const a = h('a', { href: URL.createObjectURL(blob), download: 'lanesure-session-activity.json' }); document.body.append(a); a.click(); a.remove(); toast('Session activity exported');
     } }, icon('download', 16), 'Export JSON');
-    const clearBtn = h('button', { class: 'btn ghost', type: 'button', disabled: mine.length ? null : true, onclick: () => { state.audit = state.audit.filter(a => !mine.includes(a)); save(); render(); toast('Your session activity was cleared'); } }, 'Clear');
-    const page = h('div', { class: 'page' }, pageHead('Audit & Activity', `Every question asked as ${ROLES[state.role].label} ${state.userId} in this session: what was decided and which sources were cited.`, exportBtn, clearBtn),
-      h('div', { class: 'callout blue', style: 'margin-bottom:16px' }, icon('info', 16), h('div', { text: 'This record is kept in this browser session only and disappears when the tab closes. The service stores no audit history; a production deployment would write these events to a tamper-evident log on the server.' })));
+    const clearBtn = h('button', { class: 'btn ghost', type: 'button', disabled: mine.length ? null : true, onclick: async () => {
+      if (!await ConfirmationDialog({ title: 'Clear your session activity?', text: `This removes the ${mine.length} event${mine.length === 1 ? '' : 's'} recorded for ${ROLES[state.role].label} ${state.userId} in this browser. It cannot be undone.`, confirm: 'Clear activity', danger: true })) return;
+      state.audit = state.audit.filter(a => !mine.includes(a)); save(); render(); toast('Your session activity was cleared');
+    } }, 'Clear');
+    const page = h('div', { class: 'page', style: 'max-width:900px' }, PageHeader('Audit & Activity', `Every question asked as ${ROLES[state.role].label} ${state.userId} in this session: what was decided and which sources were cited. Other identities' activity is not shown.`, exportBtn, clearBtn),
+      h('div', { class: 'callout blue', style: 'margin-bottom:8px' }, icon('info', 16), h('div', { text: 'This record is kept in this browser session only and disappears when the tab closes. The service stores no audit history; a production deployment would write these events to a tamper-evident log on the server.' })));
     const rows = mine.slice().reverse();
-    page.append(h('div', { class: 'card' }, rows.length ? h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Time', 'Asked by', 'Question', 'Outcome', 'Short answer', 'Sources'].map(t => h('th', { text: t })))),
-      h('tbody', {}, rows.flatMap(a => {
-        const detail = h('tr', { hidden: true }, h('td', { colspan: '6', style: 'background:#FBFCFD' }, h('dl', { class: 'kv' }, h('dt', { text: 'Response' }), h('dd', { text: a.answer }), h('dt', { text: 'Evidence sources' }), h('dd', {}, a.sources.length ? a.sources.map(s => h('div', { class: 'mono', text: s })) : 'None cited'),
-          h('dt', { text: 'Asked from' }), h('dd', { text: `${a.origin} · answered in ${(a.ms / 1000).toFixed(1)} s` }))));
-        const row = h('tr', { class: 'rowbtn', tabindex: '0', onclick: () => { detail.hidden = !detail.hidden; }, onkeydown: e => { if (e.key === 'Enter') detail.hidden = !detail.hidden; } },
-          h('td', { style: 'white-space:nowrap', class: 'tnum', text: new Date(a.time).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) }),
-          h('td', { style: 'white-space:nowrap' }, (ROLES[a.role] ? ROLES[a.role].label : a.role), h('div', { class: 'mono muted', text: a.user })), h('td', { style: 'max-width:420px;overflow-wrap:anywhere', text: a.question }),
-          h('td', {}, h('span', { class: 'chip ' + (a.outcome === 'declined' ? 'red' : a.outcome === 'not found' ? '' : 'green'), text: cap(a.outcome) })), h('td', { style: 'max-width:160px;overflow-wrap:anywhere', text: a.value || '—' }), h('td', { class: 'tnum', text: String(a.sources.length) }));
-        return [row, detail];
-      }))))
-      : emptyState('clock', 'Nothing recorded yet', 'Ask a question in the AI Copilot or look up a claim; each request appears here with its outcome and evidence.', h('button', { class: 'btn primary', type: 'button', onclick: () => go('copilot') }, icon('spark', 16), 'Ask AI Copilot'))));
+    if (!rows.length) { page.append(h('div', { class: 'card', style: 'margin-top:16px' }, EmptyState('clock', 'Nothing recorded yet', 'Ask a question in the AI Copilot or open a claim; each request appears here with its outcome and evidence.', h('button', { class: 'btn accent', type: 'button', onclick: () => go('copilot') }, icon('spark', 16), 'Ask AI Copilot')))); view.append(page); return; }
+    const counts = { answered: 0, declined: 0, 'not found': 0 }; rows.forEach(a => { counts[a.outcome] = (counts[a.outcome] || 0) + 1; });
+    page.append(h('div', { class: 'metrics', style: 'margin-top:16px;grid-template-columns:repeat(4,minmax(0,1fr))' }, MetricDisplay('Events', num(rows.length), 'This session'), MetricDisplay('Answered', num(counts.answered), 'With cited sources'),
+      MetricDisplay('Declined', num(counts.declined), 'Refused by the service'), MetricDisplay('Not found', num(counts['not found']), 'Data does not hold it')));
+    page.append(h('div', { class: 'timeline', style: 'margin-top:14px' }, rows.map(a => h('div', { class: 'event ' + (a.outcome === 'declined' ? 'declined' : a.outcome === 'not found' ? 'notfound' : '') },
+      h('div', { class: 'when', text: new Date(a.time).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) }),
+      h('div', { class: 'what', text: a.question }),
+      h('div', { class: 'meta' }, h('span', { class: 'status ' + (a.outcome === 'declined' ? 'red' : a.outcome === 'not found' ? 'steel' : 'green'), text: cap(a.outcome) }),
+        a.value && a.value !== 'not_found' ? h('span', {}, 'Result: ', h('strong', { style: 'color:var(--text)', text: /^\d{4,}$/.test(a.value) && /payable|owe|paid|labour|work out|calculate/i.test(a.question) ? inr(a.value) : a.value })) : null,
+        h('span', { text: `${a.sources.length} source${a.sources.length === 1 ? '' : 's'}` }), h('span', { text: a.origin }), h('span', { class: 'tnum', text: (a.ms / 1000).toFixed(1) + ' s' })),
+      h('details', {}, h('summary', { text: 'Event details' }), h('div', { class: 'detail' }, h('dl', { class: 'kv' },
+        h('dt', { text: 'Asked by' }), h('dd', { text: `${ROLES[a.role] ? ROLES[a.role].label : a.role} · ${a.user}` }),
+        h('dt', { text: 'Response' }), h('dd', { text: a.answer }),
+        h('dt', { text: 'Evidence sources' }), h('dd', {}, a.sources.length ? a.sources.map(src => h('div', { class: 'mono', text: src })) : 'None cited'))))))));
     view.append(page);
   }
+
   const VOICE_SAMPLE = 'Hello, I am the LaneSure claims assistant. Claim CL-26-0004802 works out to ₹35,970, after 40% depreciation on plastic parts and a compulsory deductible of ₹1,500. A Claims Manager has the authority to approve it. That is who may approve the claim; it is not an approval.';
   function voiceCard() {
     const supported = 'speechSynthesis' in window;
@@ -839,25 +958,44 @@
   }
   function pageSettings(view) {
     const roleSel = h('select', { class: 'select', id: 'set-role' }, Object.entries(ROLES).map(([k, r]) => h('option', { value: k, text: r.label, selected: k === state.role ? true : null })));
-    const idInput = h('input', { class: 'input', id: 'set-id', value: state.userId, autocomplete: 'off', spellcheck: 'false' });
-    const blurb = h('p', { class: 'muted', style: 'font-size:12.5px;margin-top:8px', text: ROLES[state.role].blurb });
-    roleSel.addEventListener('change', () => { idInput.value = ROLES[roleSel.value].id; blurb.textContent = ROLES[roleSel.value].blurb; });
-    const page = h('div', { class: 'page', style: 'max-width:820px' }, pageHead('Settings', 'Preferences for this browser session.'),
+    const idInput = h('input', { class: 'input mono', id: 'set-id', value: state.userId, autocomplete: 'off', spellcheck: 'false' });
+    roleSel.addEventListener('change', () => { idInput.value = ROLES[roleSel.value].id; });
+    const healthBody = h('div', { style: 'padding:14px 16px' }, LoadingState(96));
+    const page = h('div', { class: 'page', style: 'max-width:900px' }, PageHeader('Settings', 'Identity, voice and session preferences for this browser, and the state of the service.'),
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Identity' }), h('p', { text: 'Who the assistant treats as asking' }))),
-        h('form', { style: 'padding:16px 20px', onsubmit: e => { e.preventDefault(); const id = idInput.value.trim(); if (!id) { toast('Enter a user ID such as ST-003 or CU-11971.', true); return; } switchRole(roleSel.value, id); } },
-          h('div', { class: 'grid g2' }, h('div', { class: 'field' }, h('label', { for: 'set-role', text: 'Role' }), roleSel), h('div', { class: 'field' }, h('label', { for: 'set-id', text: 'User ID' }), idInput)), blurb,
-          h('div', { class: 'callout', style: 'margin-top:12px' }, icon('shield', 16), h('div', { text: 'Per the hackathon brief the service treats the caller as already signed in, so this stands in for the sign-in a real deployment would have. Access rules, masking and refusals are enforced by the service for whichever role is sent; this page cannot widen them.' })),
-          h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn primary', type: 'submit' }, 'Apply identity')))),
+        h('form', { style: 'padding:14px 16px', onsubmit: e => { e.preventDefault(); const id = idInput.value.trim(); if (!id) { toast('Enter a user ID such as ST-003 or CU-11971.', true); return; } switchRole(roleSel.value, id); } },
+          h('div', { class: 'grid g2' }, h('div', { class: 'field' }, h('label', { for: 'set-role', text: 'Role' }), roleSel), h('div', { class: 'field' }, h('label', { for: 'set-id', text: 'User ID' }), idInput)),
+          h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn primary', type: 'submit' }, 'Apply identity')))),
+      h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'What each role may see' }), h('p', { text: 'Enforced by the service for whichever role is sent; this page cannot widen it' }))),
+        DataTable({ rows: Object.entries(ROLES).map(([key, r]) => ({ key, ...r })), columns: [
+          { label: 'Role', nowrap: true, render: r => h('span', {}, h('strong', { text: r.label }), r.key === state.role ? h('span', { class: 'chip blue', style: 'margin-left:8px', text: 'Current' }) : null) },
+          { label: 'May see', render: r => r.blurb }, { label: 'Demo identity', mono: true, nowrap: true, render: r => r.id }] }),
+        h('div', { class: 'pager' }, h('span', { text: 'Per the hackathon brief the caller is treated as already signed in, so the selector stands in for the sign-in a real deployment would have.' }))),
       voiceCard(),
-      h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('h3', { text: 'Session' })), h('div', { class: 'toolbar', style: 'padding:16px 20px' },
-        h('button', { class: 'btn', type: 'button', onclick: () => { newConversation(); } }, icon('plus', 16), 'Start a new conversation'),
-        h('button', { class: 'btn', type: 'button', onclick: () => { state.audit = state.audit.filter(a => !(a.role === state.role && a.user === state.userId)); save(); toast('Your session activity was cleared'); } }, 'Clear my session activity'))),
-      h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('h3', { text: 'About this service' })), h('div', { style: 'padding:16px 20px' }, h('dl', { class: 'kv' },
+      h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Session' }), h('p', { text: 'Kept in this browser only' }))), h('div', { class: 'toolbar', style: 'padding:14px 16px' },
+        h('button', { class: 'btn', type: 'button', onclick: () => newConversation() }, icon('plus', 16), 'Start a new conversation'),
+        h('button', { class: 'btn', type: 'button', onclick: async () => {
+          const n = myAudit().length; if (!n) { toast('There is no session activity to clear.'); return; }
+          if (!await ConfirmationDialog({ title: 'Clear your session activity?', text: `This removes the ${n} event${n === 1 ? '' : 's'} recorded for this identity in this browser. It cannot be undone.`, confirm: 'Clear activity', danger: true })) return;
+          state.audit = state.audit.filter(a => !(a.role === state.role && a.user === state.userId)); save(); toast('Your session activity was cleared');
+        } }, 'Clear my session activity'))),
+      h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'System health' }), h('p', { text: 'From GET /health' })), h('a', { class: 'btn ghost sm', href: '/health', target: '_blank', rel: 'noopener' }, 'Open raw')), healthBody),
+      h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('h3', { text: 'About this service' })), h('div', { style: 'padding:14px 16px' }, h('dl', { class: 'kv' },
         h('dt', { text: 'Answer endpoint' }), h('dd', { class: 'mono', text: 'POST /ask' }), h('dt', { text: 'API reference' }), h('dd', {}, h('a', { href: '/docs', target: '_blank', rel: 'noopener', text: 'Open /docs' })),
-        h('dt', { text: 'Health' }), h('dd', {}, h('a', { href: '/health', target: '_blank', rel: 'noopener', text: 'Open /health' })),
         h('dt', { text: 'Source code' }), h('dd', {}, h('a', { href: 'https://github.com/devaramanelohith/fde-academy-hackathon-ragnarok', target: '_blank', rel: 'noopener', text: 'github.com/devaramanelohith/fde-academy-hackathon-ragnarok' })),
         h('dt', { text: 'Data' }), h('dd', { text: 'LaneSure General Insurance is a fictional company. Every name, number and record is synthetic.' })))));
     view.append(page);
+    loadHealth().then(hl => {
+      if (!page.isConnected) return;
+      if (!hl) { healthBody.replaceChildren(h('div', { class: 'callout red' }, icon('alert', 16), 'The health endpoint did not respond.')); return; }
+      healthBody.replaceChildren(h('dl', { class: 'kv' },
+        h('dt', { text: 'Language model' }), h('dd', {}, h('span', { class: 'status ' + (hl.model_available ? 'green' : 'amber'), text: hl.model_available ? 'Available' : 'Unavailable: answers worked out in code still work' })),
+        h('dt', { text: 'Search' }), h('dd', {}, h('span', { class: 'status ' + (hl.embeddings ? 'green' : 'amber'), text: hl.embeddings ? 'Keyword and embeddings' : 'Keyword only' })),
+        h('dt', { text: 'Knowledge base' }), h('dd', { class: 'tnum', text: `${num(hl.documents)} documents · ${num(hl.chunks)} passages` }),
+        h('dt', { text: 'Unreadable documents' }), h('dd', {}, (hl.unreadable || []).length ? hl.unreadable.map(u => h('div', { class: 'mono', text: u })) : 'None'),
+        h('dt', { text: 'Model calls since start' }), h('dd', { class: 'tnum', text: `${num(hl.model_calls.calls)} live · ${num(hl.model_calls.cache_hits)} from cache · ${num(hl.model_calls.failures)} failed` }),
+        h('dt', { text: 'Scenario date' }), h('dd', { text: shortDate(hl.scenario_date) })));
+    });
   }
 
   // ---------------------------------------------------------------- wiring

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 32" role="img" aria-label="LaneSure">
+  <path d="M7 3.5V19a9 9 0 0 0 9 9h12.5" fill="none" stroke="#F5F6F3" stroke-width="4.2" stroke-linejoin="round"/>
+  <path d="M15.5 3.5V17.5a2.5 2.5 0 0 0 2.5 2.5h10.5" fill="none" stroke="#6FC0B9" stroke-width="2.2" stroke-dasharray="3.6 2.8"/>
+  <rect x="21.5" y="4.5" width="7" height="7" rx="1.2" fill="#6FC0B9"/>
+  <text x="42" y="22.5" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="600" letter-spacing="-0.4" fill="#F5F6F3">Lane<tspan fill="#B7C6CA" font-weight="500">Sure</tspan></text>
+</svg>

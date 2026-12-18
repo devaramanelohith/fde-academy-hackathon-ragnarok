@@ -32,10 +32,10 @@
   | Page | What it is for |
   |---|---|
   | AI Copilot | Ask in words or by voice. The answer is shown as a result (an amount with its steps, an approval authority with the limits it was tested against, a deadline, a refusal), with its sources grouped into rules applied, claim-file documents, verified records and documents considered but not applied. |
-  | Claims Explorer | One claim by ID: status, payable amount, who may approve it, whether it was intimated on time. Read-only. |
+  | Claims Explorer | A searchable, filterable table of the claims the role may see. Opening one shows status, payable amount, who may approve it and whether it was intimated on time. Read-only. |
   | Policy Intelligence | The registers the answers rest on: wording versions, endorsements, the circular chain with what is in force, withdrawn or lapsed, and cashless-network changes. Staff only. |
   | Knowledge Base | The ingested files, how each was read and what could not be read. Staff only. |
-  | Overview, Audit & Activity | Claim counts the role may see, system health, and the session's questions with outcome and sources. |
+  | Overview, Audit & Activity | Claim counts and payable exposure the role may see, monthly intimations, exceptions that need attention, and a timeline of the session's questions with outcome and sources. |
 
   An approval authority is always labelled as authority, never as an approval. The role selector stands in for sign-in, as the brief specifies; the service, not the page, decides what a role sees.
 

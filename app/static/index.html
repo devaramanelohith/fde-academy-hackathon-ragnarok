@@ -7,17 +7,19 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/app.css?v=5">
+<link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg">
+<meta name="theme-color" content="#172631">
+<link rel="stylesheet" href="/static/app.css?v=9">
 </head>
 <body>
 <div class="app" id="app">
   <aside class="sidebar" id="sidebar" aria-label="Main navigation">
-    <div class="brand">
+    <a class="brand" href="#/overview" aria-label="LaneSure, go to Overview">
       <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" width="30" height="30"><rect width="32" height="32" rx="8" fill="#365CF5"/><path d="M9 8v13.5a2.5 2.5 0 0 0 2.5 2.5H23" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/><path d="M14.5 16.5l3 3 5.5-7" fill="none" stroke="#B9C8FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <svg viewBox="0 0 32 32" width="28" height="28"><path d="M7 3.5V19a9 9 0 0 0 9 9h12.5" fill="none" stroke="#F5F6F3" stroke-width="4.2" stroke-linejoin="round"/><path d="M15.5 3.5V17.5a2.5 2.5 0 0 0 2.5 2.5h10.5" fill="none" stroke="#6FC0B9" stroke-width="2.2" stroke-dasharray="3.6 2.8"/><rect x="21.5" y="4.5" width="7" height="7" rx="1.2" fill="#6FC0B9"/></svg>
       </span>
-      <span class="brand-text"><strong>LaneSure</strong><small>Claims Intelligence</small></span>
-    </div>
+      <span class="brand-text"><strong>Lane<span>Sure</span></strong><small>Claims Intelligence</small></span>
+    </a>
     <nav class="nav" id="nav"></nav>
     <div class="sidebar-foot">
       <button class="nav-item collapse-btn" id="collapse" type="button" aria-label="Collapse sidebar"></button>
@@ -44,6 +46,6 @@
   </div>
 </div>
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
-<script src="/static/app.js?v=5"></script>
+<script src="/static/app.js?v=9"></script>
 </body>
 </html>

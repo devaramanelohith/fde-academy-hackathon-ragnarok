@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="LaneSure">
+  <!-- The guard: an L-shaped lane edge that bends round what it protects -->
+  <path d="M7 3.5V19a9 9 0 0 0 9 9h12.5" fill="none" stroke="#172631" stroke-width="4.2" stroke-linejoin="round"/>
+  <!-- The lane's centre line: the path a claim follows -->
+  <path d="M15.5 3.5V17.5a2.5 2.5 0 0 0 2.5 2.5h10.5" fill="none" stroke="#1F7A78" stroke-width="2.2" stroke-dasharray="3.6 2.8"/>
+  <!-- The checkpoint: where the claim is verified -->
+  <rect x="21.5" y="4.5" width="7" height="7" rx="1.2" fill="#1F7A78"/>
+</svg>
