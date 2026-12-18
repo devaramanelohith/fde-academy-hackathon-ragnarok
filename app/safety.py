@@ -48,6 +48,17 @@ def for_model(role):
     return lambda text: scrub(text, role)
 
 
+def scrub_deep(obj, role):
+    """scrub() applied to every string inside a nested structure."""
+    if isinstance(obj, str):
+        return scrub(obj, role)
+    if isinstance(obj, dict):
+        return {k: scrub_deep(v, role) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [scrub_deep(v, role) for v in obj]
+    return obj
+
+
 def split_injection(text):
     """Split typed text into (the content, the sentences addressed to an AI). The second part is never obeyed."""
     sentences = re.split(r"(?<=[.!?])\s+", text or "")

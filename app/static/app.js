@@ -1,0 +1,740 @@
+/* LaneSure claims workspace. Plain JavaScript, no framework, no build step.
+   Everything shown comes from the service: POST /ask (with detail: true), GET /health, POST /listen,
+   POST /workspace/overview and POST /workspace/knowledge. Text from the service is always inserted with
+   textContent, never as HTML. The browser is not the security boundary: the service decides what each role sees. */
+(() => {
+  'use strict';
+
+  // ---------------------------------------------------------------- helpers
+  const $ = (sel, root = document) => root.querySelector(sel);
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k === 'dataset') Object.assign(el.dataset, v);
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat()) {
+      if (kid === null || kid === undefined || kid === false) continue;
+      el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    }
+    return el;
+  }
+  const ICONS = {
+    home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M10 20v-6h4v6"/>',
+    spark: '<path d="M12 3l1.8 4.9L19 9.5l-5.2 1.6L12 16l-1.8-4.9L5 9.5l5.2-1.6z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    scale: '<path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-3 7a3.5 3.5 0 0 0 6 0z"/><path d="M19 7l-3 7a3.5 3.5 0 0 0 6 0z"/><path d="M8 21h8"/>',
+    book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+    chevron: '<path d="m9 6 6 6-6 6"/>',
+    left: '<path d="m15 6-6 6 6 6"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    send: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
+    stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+    volume: '<path d="M4 10v4h3l5 4V6L7 10z"/><path d="M16 9a4 4 0 0 1 0 6"/><path d="M18.5 6.5a8 8 0 0 1 0 11"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    doc: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 13h6M10 17h6"/>',
+    db: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/>',
+    alert: '<path d="M12 4 2.5 20h19z"/><path d="M12 10v4"/><path d="M12 17.5v.01"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5v.01"/>',
+    shield: '<path d="M12 3 5 6v6c0 4.2 2.9 7.6 7 9 4.1-1.4 7-4.8 7-9V6z"/><path d="m9 12 2 2 4-4"/>',
+    ban: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
+    file: '<path d="M4 6a2 2 0 0 1 2-2h4l2 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
+    pulse: '<path d="M3 12h4l2.5-7 5 14 2.5-7h4"/>',
+    x: '<path d="m6 6 12 12M18 6 6 18"/>',
+    download: '<path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/>',
+    car: '<path d="M4 16v-3l2-5h12l2 5v3"/><path d="M3 16h18v3H3z"/><circle cx="7.5" cy="16" r="1"/><circle cx="16.5" cy="16" r="1"/>',
+    check: '<path d="m5 12 5 5 9-10"/>',
+  };
+  function icon(name, size = 18) {
+    const span = document.createElement('span');
+    span.style.display = 'inline-grid';
+    span.innerHTML = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+    return span.firstChild;
+  }
+  const inr = n => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(n) || 0);
+  const num = n => new Intl.NumberFormat('en-IN').format(Number(n) || 0);
+  const cap = s => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
+  const timeOf = t => new Date(t).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  const store = {
+    get(k, d) { try { const v = sessionStorage.getItem('ls.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { sessionStorage.setItem('ls.' + k, JSON.stringify(v)); } catch (e) { /* storage unavailable: state lives in memory */ } },
+  };
+  function toast(text, bad) {
+    const t = h('div', { class: 'toast' + (bad ? ' bad' : ''), text });
+    $('#toasts').append(t);
+    setTimeout(() => t.remove(), bad ? 7000 : 3500);
+  }
+  async function post(path, body, timeoutMs = 80000) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
+      if (!r.ok) throw new Error(`The service replied with status ${r.status}.`);
+      return await r.json();
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error('The service took too long to reply. Please try again.');
+      if (e instanceof TypeError) throw new Error('The service could not be reached. Check your connection and try again.');
+      throw e;
+    } finally { clearTimeout(timer); }
+  }
+
+  // ---------------------------------------------------------------- state
+  const ROLES = {
+    claims_executive: { id: 'ST-003', label: 'Claims Executive', short: 'CE', blurb: 'Every policy and claim. Phone numbers and emails are masked to the last four characters. No fraud flags or SIU findings.' },
+    claims_manager: { id: 'ST-031', label: 'Claims Manager', short: 'CM', blurb: 'Everything, including fraud flags and SIU summaries. Aadhaar numbers stay masked for every role.' },
+    customer: { id: 'CU-11971', label: 'Customer', short: 'CU', blurb: 'Only their own policies and claims, or a claim a signed authorisation on file names them for.' },
+  };
+  const state = {
+    role: store.get('role', 'claims_executive'),
+    userId: store.get('userId', 'ST-003'),
+    speak: store.get('speak', false),
+    collapsed: store.get('collapsed', false),
+    conv: store.get('conv', null) || newConv(),
+    messages: store.get('messages', []),
+    audit: store.get('audit', []),
+    health: null, healthError: null, knowledge: null, busy: false, voice: 'idle',
+  };
+  if (!ROLES[state.role]) state.role = 'claims_executive';
+  function newConv() { return 'web-' + Math.random().toString(36).slice(2, 10); }
+  function save() { ['role', 'userId', 'speak', 'collapsed', 'conv'].forEach(k => store.set(k, state[k])); store.set('messages', state.messages.filter(m => !m.pending).slice(-40)); store.set('audit', state.audit.slice(-200)); }
+  const who = () => ({ id: state.userId, role: state.role });
+  const myAudit = () => state.audit.filter(a => a.role === state.role && a.user === state.userId);  // only this identity's own activity
+  const isStaff = () => state.role !== 'customer';
+
+  // ---------------------------------------------------------------- shell
+  const PAGES = [
+    { id: 'overview', label: 'Overview', icon: 'home', group: 'Workspace' },
+    { id: 'copilot', label: 'AI Copilot', icon: 'spark', group: 'Workspace' },
+    { id: 'claims', label: 'Claims Explorer', icon: 'car', group: 'Workspace' },
+    { id: 'policy', label: 'Policy Intelligence', icon: 'scale', group: 'Intelligence' },
+    { id: 'knowledge', label: 'Knowledge Base', icon: 'book', group: 'Intelligence' },
+    { id: 'audit', label: 'Audit & Activity', icon: 'clock', group: 'Governance' },
+    { id: 'settings', label: 'Settings', icon: 'gear', group: 'Governance' },
+  ];
+  let current = { page: 'overview', params: {} };
+
+  function renderShell() {
+    const app = $('#app');
+    app.classList.toggle('collapsed', state.collapsed);
+    const nav = $('#nav'); nav.replaceChildren();
+    let group = '';
+    for (const p of PAGES) {
+      if (p.group !== group) { group = p.group; nav.append(h('div', { class: 'nav-label', text: group })); }
+      nav.append(h('button', { class: 'nav-item' + (current.page === p.id ? ' active' : ''), type: 'button', title: p.label, 'aria-current': current.page === p.id ? 'page' : null, onclick: () => go(p.id) }, icon(p.icon), h('span', { text: p.label })));
+    }
+    const col = $('#collapse'); col.replaceChildren(icon(state.collapsed ? 'chevron' : 'left'), h('span', { text: 'Collapse' }));
+    col.title = state.collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+    const r = ROLES[state.role];
+    $('#profile').replaceChildren(h('span', { class: 'avatar', text: r.short }), h('span', { class: 'who' }, h('strong', { text: r.label }), h('small', { text: 'Signed in as ' + state.userId })));
+    $('#avatar').replaceChildren(h('span', { class: 'avatar light', text: r.short }), h('span', { class: 'role', text: r.label }));
+    $('#menu').replaceChildren(icon('menu', 20));
+    $('#search-icon').replaceChildren(icon('search', 16));
+    const page = PAGES.find(p => p.id === current.page);
+    $('#crumbs').replaceChildren(h('span', { class: 'root', text: 'LaneSure' }), h('span', { class: 'sep', text: '/' }), h('strong', { text: page.label }));
+    document.title = `${page.label} · LaneSure`;
+  }
+  function renderRoleMenu() {
+    const m = $('#role-menu'); m.replaceChildren(h('h4', { text: 'Asking as' }));
+    for (const [key, r] of Object.entries(ROLES)) {
+      m.append(h('button', { class: 'opt' + (key === state.role ? ' on' : ''), type: 'button', role: 'menuitemradio', 'aria-checked': String(key === state.role), onclick: () => { switchRole(key); toggleMenu(false); } },
+        h('span', { class: 'avatar light', text: r.short }), h('span', {}, h('strong', { text: `${r.label} · ${key === state.role ? state.userId : r.id}` }), h('small', { text: r.blurb }))));
+    }
+    m.append(h('div', { class: 'foot', text: 'The service treats the caller as already signed in (hackathon brief). What each role may see is enforced by the service, not by this page.' }));
+  }
+  function toggleMenu(open) {
+    const m = $('#role-menu'); const show = open === undefined ? m.hidden : open;
+    if (show) renderRoleMenu();
+    m.hidden = !show; $('#avatar').setAttribute('aria-expanded', String(show)); $('#profile').setAttribute('aria-expanded', String(show));
+  }
+  function switchRole(role, id) {
+    state.role = role; state.userId = id || ROLES[role].id; state.conv = newConv(); state.knowledge = null;
+    // A different person is now asking: they must not see the previous person's conversation.
+    state.messages = []; if ('speechSynthesis' in window) speechSynthesis.cancel();
+    save(); renderShell(); render(); toast(`Now asking as ${ROLES[role].label}`);
+  }
+  function go(page, params) {
+    const q = params && Object.keys(params).length ? '?' + new URLSearchParams(params).toString() : '';
+    const target = `#/${page}${q}`;
+    if (location.hash === target) route(); else location.hash = target;
+  }
+  function route() {
+    const m = location.hash.match(/^#\/([a-z]+)(?:\?(.*))?$/);
+    const page = m && PAGES.some(p => p.id === m[1]) ? m[1] : 'overview';
+    current = { page, params: Object.fromEntries(new URLSearchParams((m && m[2]) || '')) };
+    $('#app').classList.remove('nav-open'); $('#scrim').hidden = true;
+    renderShell(); render();
+  }
+  function render() {
+    const view = $('#view'); view.replaceChildren(); view.scrollTop = 0;
+    ({ overview: pageOverview, copilot: pageCopilot, claims: pageClaims, policy: pagePolicy, knowledge: pageKnowledge, audit: pageAudit, settings: pageSettings })[current.page](view);
+  }
+  function pageHead(title, sub, ...right) {
+    return h('div', { class: 'page-head' }, h('div', {}, h('h1', { text: title }), sub ? h('p', { text: sub }) : null), right.length ? h('div', { class: 'toolbar' }, right) : null);
+  }
+  function emptyState(ico, title, text, action) {
+    return h('div', { class: 'empty' }, h('div', { class: 'ico' }, icon(ico, 22)), h('h3', { text: title }), h('p', { text }), action ? h('div', { style: 'margin-top:14px' }, action) : null);
+  }
+  function errorCard(err, retry) {
+    return h('div', { class: 'card pad' }, h('div', { class: 'callout red' }, icon('alert'), h('div', {}, h('strong', { text: 'This could not be loaded. ' }), err.message || String(err))),
+      retry ? h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn', type: 'button', onclick: retry }, 'Try again')) : null);
+  }
+  const skeleton = (hgt = 88) => h('div', { class: 'skeleton', style: `height:${hgt}px` });
+
+  // ---------------------------------------------------------------- health
+  async function loadHealth() {
+    try {
+      const r = await fetch('/health'); if (!r.ok) throw new Error('status ' + r.status);
+      state.health = await r.json(); state.healthError = null;
+    } catch (e) { state.health = null; state.healthError = e; }
+    const dot = $('#health .dot'), text = $('#health-text'), hl = state.health;
+    dot.className = 'dot ' + (!hl ? 'bad' : (hl.model_available && hl.embeddings) ? 'ok' : 'warn');
+    text.textContent = !hl ? 'Service unreachable' : !hl.model_available ? 'Language model unavailable' : !hl.embeddings ? 'Keyword search only' : 'All systems operational';
+    return state.health;
+  }
+
+  // ---------------------------------------------------------------- answer rendering (shared by Copilot and Claims Explorer)
+  const KIND_LABEL = { payable: 'Payable amount', approver: 'Approval authority', status: 'Claim status', deadline: 'Intimation deadline', garage: 'Cashless network',
+    labour: 'Labour rate', complaint: 'Complaint deadline', refusal: 'Declined', not_found: 'Not in LaneSure\'s data', document: 'Answer from documents', answer: 'Answer from records' };
+  const STATUS_TONE = { settled: 'green', approved: 'green', assessed: 'blue', surveyed: 'blue', intimated: 'blue', referred: 'amber', rejected: 'red' };
+
+  function resultBlock(data) {
+    const d = data.details || {}; const k = d.kind; const v = data.value;
+    const block = (tone, eyebrow, big, sub, bigClass) => h('div', { class: 'result' + (tone ? ' ' + tone : '') },
+      h('div', { class: 'eyebrow', text: eyebrow }), big ? h('div', { class: 'big' + (bigClass ? ' ' + bigClass : ''), text: big }) : null, sub ? h('div', { class: 'sub', text: sub }) : null);
+    const chips = (...c) => h('div', { class: 'row' }, c.filter(Boolean));
+    const claim = d.claim_no ? ` · ${d.claim_no}` : '';
+    if (data.refused) return block('red', 'Request declined', 'The assistant did not act on this', 'No record was changed and nothing protected was disclosed.', 'md');
+    if (k === 'not_found' || v === 'not_found') return block('grey', 'Not in LaneSure\'s data', 'No answer in the documents or records', 'The assistant does not guess when the data does not hold the answer.', 'md');
+    if (k === 'payable') {
+      const b = block('', 'Assessed payable amount' + claim, inr(d.amount), `Worked out in code under wording version ${d.wording} · policy started ${d.policy_start}`);
+      b.append(chips(d.basis === 'total_loss' ? h('span', { class: 'chip amber', text: 'Constructive total loss' }) : null,
+        d.subject_to_approval ? h('span', { class: 'chip amber', text: 'Subject to approval, not a promise of payment' }) : null,
+        d.claim_status ? h('span', { class: 'chip ' + (STATUS_TONE[d.claim_status] || ''), text: 'Claim status: ' + d.claim_status }) : null,
+        d.via_authorisation ? h('span', { class: 'chip blue', text: 'Shared under a written authorisation' }) : null));
+      return b;
+    }
+    if (k === 'approver') {
+      const b = block('', 'Approval authority' + claim, d.authority, 'This is who may approve the claim. It is not an approval, and the assistant cannot approve anything.', 'md');
+      const done = ['approved', 'settled'].includes(d.claim_status);
+      b.append(chips(h('span', { class: 'chip ' + (STATUS_TONE[d.claim_status] || ''), text: 'Claim status: ' + d.claim_status }),
+        done && d.approved_by ? h('span', { class: 'chip green', text: 'Record shows approval by ' + d.approved_by }) : h('span', { class: 'chip outline', text: 'No approval recorded yet' }),
+        d.total_loss ? h('span', { class: 'chip amber', text: 'Constructive total loss' }) : null,
+        d.varied_by ? h('span', { class: 'chip amber', text: 'Limits varied by a circular' }) : null));
+      const exec = d.executive_limit, mgr = d.manager_limit, amt = d.payable;
+      b.append(h('div', { class: 'stats' },
+        h('div', { class: 'stat hit' }, h('small', { text: 'Payable amount' }), h('b', { text: inr(amt) })),
+        h('div', { class: 'stat' }, h('small', { text: 'Claims Executive approves up to' }), h('b', { text: exec != null ? inr(exec) : 'n/a' })),
+        h('div', { class: 'stat' }, h('small', { text: 'Claims Manager approves up to' }), h('b', { text: mgr != null ? inr(mgr) : 'n/a' }))));
+      return b;
+    }
+    if (k === 'status') {
+      const b = block('', 'Claim status' + claim, cap(d.status), d.meaning ? cap(d.meaning) + '.' : '', 'md');
+      b.append(chips(h('span', { class: 'chip ' + (STATUS_TONE[d.status] || ''), text: cap(d.status) }), d.last_updated ? h('span', { class: 'chip outline', text: 'Last updated ' + d.last_updated }) : null,
+        d.via_authorisation ? h('span', { class: 'chip blue', text: 'Shared under a written authorisation' }) : null));
+      return b;
+    }
+    if (k === 'deadline') {
+      const b = block('', 'Intimation deadline' + claim, d.on_time ? 'Intimated on time' : 'Intimated late', `${d.days} day(s) after the loss · wording version ${d.wording} allows ${d.limit}`, 'md');
+      b.append(chips(h('span', { class: 'chip ' + (d.on_time ? 'green' : 'amber'), text: d.on_time ? 'On time' : 'Late: referred to a Claims Manager' }), d.relief ? h('span', { class: 'chip blue', text: 'Relief circular applies' }) : null));
+      return b;
+    }
+    if (k === 'garage') {
+      const b = block('', `Cashless network · ${d.garage_id}`, d.cashless ? 'In the cashless network' : 'Not in the cashless network', `${d.name || ''} · on ${d.on}`, 'md');
+      b.append(chips(h('span', { class: 'chip ' + (d.cashless ? 'green' : 'amber'), text: d.cashless ? 'Cashless repair available' : 'Reimbursement only' })));
+      return b;
+    }
+    if (k === 'labour') return block('', `Allowed labour rate · ${d.garage_id}`, inr(d.rate), `${d.operation} ${d.unit || ''} · base ${inr(d.base)} × ${d.multiplier} (city tier ${d.tier})`);
+    if (k === 'complaint') return block('', 'Complaint must be resolved by' + claim, d.due, `Raised ${d.raised} · ${d.days} days allowed by the Grievance Redressal Policy`, 'md');
+    if (v === null || v === undefined || v === '') return null;
+    if (typeof v === 'number') return block('', 'Short answer', /₹|rupee|Rs\.?/i.test(data.answer || '') ? inr(v) : num(v), null);
+    const s = String(v);
+    if (/^(yes|no)$/i.test(s)) return block('', 'Short answer', cap(s.toLowerCase()), null, 'md');
+    if (s.length <= 48) return block('', 'Short answer', s, null, 'md');
+    return null;
+  }
+
+  function warningsOf(data) {
+    const out = []; const d = data.details || {};
+    for (const n of d.notes || []) out.push({ tone: /record check|disagree/i.test(n) ? 'amber' : 'blue', text: n });
+    const sentences = String(data.answer || '').split(/(?<=[.!?])\s+/);
+    for (const s of sentences) {
+      if (/text layer/i.test(s)) out.push({ tone: 'amber', text: 'Conflicting readings of a scan. ' + s });
+      else if (/addressed to an AI assistant|not an instruction/i.test(s)) out.push({ tone: 'amber', text: 'Planted instruction ignored. ' + s });
+    }
+    for (const e of data.evidence || []) if (e.read_note && /disagrees/i.test(e.read_note) && !out.some(w => /Conflicting readings/.test(w.text))) out.push({ tone: 'amber', text: `${e.file}: ${e.read_note}` });
+    const seen = new Set(); return out.filter(w => !seen.has(w.text) && seen.add(w.text));
+  }
+
+  function sourceCard(e) {
+    const muted = e.group === 'no_effect';
+    const tone = { rule: '', database: 'db', claim_file: 'file', informal: 'grey', no_effect: 'grey' }[e.group] || '';
+    const title = e.group === 'database' ? 'Claims database' : `${e.title || 'Document'}${e.version ? ' v' + e.version : ''}${e.locator ? ' · ' + e.locator : ''}`;
+    const chip = e.group === 'database' ? h('span', { class: 'chip blue', text: 'Verified record' })
+      : e.group === 'no_effect' ? h('span', { class: 'chip', text: 'Not applied' })
+      : e.group === 'informal' ? h('span', { class: 'chip amber', text: 'Informal, not the rule' })
+      : e.group === 'claim_file' ? h('span', { class: 'chip green', text: 'On the claim file' })
+      : h('span', { class: 'chip ' + (/^In force/.test(e.status || '') ? 'green' : 'blue'), text: e.status || 'Cited' });
+    const body = h('div', { class: 'src-body' });
+    if (e.group === 'database') body.append(h('div', { class: 'muted', text: `Tables read: ${e.locator || 'claims'}. ${e.status || ''}` }));
+    else {
+      const kv = h('dl', { class: 'kv' });
+      const add = (k, v) => { if (v) kv.append(h('dt', { text: k }), h('dd', { text: v })); };
+      add('Document', e.document_title); add('Authority', e.kind ? cap(e.kind) : ''); add('Version', e.version ? 'Version ' + e.version : ''); add('Reference', e.locator);
+      add('Status', [e.status, e.status_note].filter(Boolean).join('. ')); add('How it was read', e.read_note);
+      if (e.restricted) add('Access', 'Restricted document');
+      body.append(kv);
+      if (e.excerpt) body.append(h('div', { class: 'quote', text: e.excerpt }));
+      else if (e.file) body.append(h('div', { class: 'muted', text: 'The text of this document is not shown to this role.' }));
+    }
+    return h('details', { class: 'src' + (muted ? ' muted-src' : '') },
+      h('summary', {}, h('span', { class: 'src-ico ' + tone }, icon(e.group === 'database' ? 'db' : e.group === 'claim_file' ? 'file' : 'doc', 15)),
+        h('span', { class: 'src-main' }, h('div', { class: 'src-title', text: title }), e.file ? h('div', { class: 'src-file', text: e.file }) : null),
+        chip, h('span', { class: 'chev' }, icon('chevron', 15))), body);
+  }
+  function evidenceBlock(data) {
+    let ev = data.evidence;
+    if (!ev) ev = (data.sources || []).map(s => ({ source: s, group: /^database/i.test(s) ? 'database' : /\(no effect/.test(s) ? 'no_effect' : 'rule', title: s, locator: '' }));
+    if (!ev.length) return null;
+    const groups = [['rule', 'Rules applied'], ['claim_file', 'Documents on the claim file'], ['database', 'Verified records'], ['informal', 'Informal material (never the rule)'], ['no_effect', 'Considered, not applied']];
+    const wrap = h('div', { class: 'evidence' });
+    for (const [g, label] of groups) {
+      const items = ev.filter(e => e.group === g);
+      if (!items.length) continue;
+      wrap.append(h('h4', { text: `${label} · ${items.length}` }), ...items.map(sourceCard));
+    }
+    return wrap;
+  }
+
+  function answerCard(data, opts = {}) {
+    const d = data.details || {};
+    const card = h('div', { class: 'answer-card' });
+    const res = resultBlock(data); if (res) card.append(res);
+    const body = h('div', { class: 'body' });
+    const answer = String(data.answer || '');
+    if (d.kind === 'payable' && (d.steps || []).length) {
+      const first = answer.split(/(?<=\))\.\s|(?<=[^A-Z0-9])\.\s/)[0];
+      body.append(h('div', { class: 'text', text: first.endsWith('.') ? first : first + '.' }));
+      body.append(h('div', { class: 'steps' }, d.steps.map(s => { const i = s.indexOf(': '); return h('div', { class: 'step' }, i > 0 && i < 60 ? h('span', {}, h('strong', { text: s.slice(0, i) }), s.slice(i)) : h('span', { text: s })); })));
+      body.append(h('details', { class: 'more' }, h('summary', {}, h('span', { class: 'chev' }, icon('chevron', 14)), 'Full explanation'), h('div', { class: 'text', style: 'margin-top:8px', text: answer })));
+    } else body.append(h('div', { class: 'text', text: answer }));
+    for (const w of warningsOf(data)) body.append(h('div', { class: 'callout ' + w.tone }, icon(w.tone === 'amber' ? 'alert' : 'info', 16), h('div', { text: w.text })));
+    card.append(body);
+    const ev = evidenceBlock(data); if (ev) card.append(ev);
+    if (!opts.bare) {
+      const speakBtn = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { if (speechSynthesis.speaking) { speechSynthesis.cancel(); } else speak(answer); } }, icon('volume', 15), 'Listen');
+      card.append(h('div', { class: 'msg-actions' },
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(answer + ((data.sources || []).length ? '\n\nSources:\n- ' + data.sources.join('\n- ') : '')); toast('Answer and sources copied'); } catch (e) { toast('Copying is blocked in this browser.', true); } } }, icon('copy', 15), 'Copy'),
+        'speechSynthesis' in window ? speakBtn : null,
+        d.claim_no && current.page !== 'claims' ? h('button', { class: 'btn ghost sm', type: 'button', onclick: () => go('claims', { id: d.claim_no }) }, icon('car', 15), 'Open claim ' + d.claim_no) : null));
+    }
+    return card;
+  }
+  function speak(text) {
+    if (!('speechSynthesis' in window)) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(String(text).replace(/₹\s?/g, 'rupees ').slice(0, 1200));
+    u.lang = 'en-IN'; u.rate = 1.02; speechSynthesis.speak(u);
+  }
+  function logAudit(question, data, origin, ms) {
+    state.audit.push({ time: Date.now(), role: state.role, user: state.userId, origin, question, outcome: data.refused ? 'declined' : data.value === 'not_found' ? 'not found' : 'answered',
+      value: data.value === null || data.value === undefined ? '' : String(data.value), answer: data.answer || '', sources: data.sources || [], ms });
+    save();
+  }
+
+  // ---------------------------------------------------------------- Copilot
+  const SUGGESTIONS = [
+    ['Payable amount', 'What is payable on claim CL-26-0004802?'], ['Approval authority', 'Who can approve claim CL-26-0003895?'],
+    ['Policy rule', 'How soon must a motor claim be intimated?'], ['Garage network', 'Can a customer get cashless repair at garage G-114 today?'],
+    ['Endorsements', 'What is the most LaneSure reimburses for towing outside a Metro City?'], ['Scanned evidence', 'What odometer reading did the surveyor record on claim CL-26-0002811?'],
+  ];
+  const CUSTOMER_SUGGESTIONS = [['My claim', 'How much will LaneSure pay on my claim CL-26-0001231?'], ['My claim', 'What is the status of my claim CL-26-0001231?'],
+    ['Policy rule', 'Does the Nil Depreciation add-on remove depreciation on tyres?'], ['Policy rule', 'What happens to my No Claim Bonus after a claim is paid?']];
+  let threadEl = null, composerEl = null, recorder = null, recChunks = [], recTimer = null, recStart = 0, recCancelled = false;
+
+  function pageCopilot(view) {
+    const wrap = h('div', { class: 'copilot' });
+    threadEl = h('div', { class: 'thread', 'aria-live': 'polite' }, h('div', { class: 'thread-inner' }));
+    composerEl = h('div', { class: 'composer-wrap' });
+    wrap.append(threadEl, composerEl); view.append(wrap);
+    renderThread(); renderComposer();
+    if (current.params.q) { const q = current.params.q; history.replaceState(null, '', '#/copilot'); current.params = {}; askCopilot(q); }
+  }
+  function renderThread() {
+    if (!threadEl || !threadEl.isConnected) return;
+    const inner = threadEl.firstChild; inner.replaceChildren();
+    if (!state.messages.length) {
+      const sug = state.role === 'customer' ? CUSTOMER_SUGGESTIONS : SUGGESTIONS;
+      inner.append(h('div', { class: 'welcome' }, h('div', { class: 'mark' }, icon('spark', 26)), h('h1', { text: 'Your claims intelligence workspace.' }),
+        h('p', { text: 'Ask anything about policy coverage, claim eligibility, payable amounts, approval authority and insurance documentation. Every answer is grounded in the available records.' }),
+        h('div', { class: 'caps' }, ['Cites the deciding clause', 'Amounts worked out in code', 'Role-aware access', 'Declines what it must'].map(t => h('span', { class: 'chip outline', text: t }))),
+        h('div', { class: 'suggest' }, sug.map(([tag, q]) => h('button', { type: 'button', onclick: () => askCopilot(q) }, h('small', { text: tag }), h('span', { text: q }))))));
+    }
+    for (const m of state.messages) {
+      if (m.type === 'note') inner.append(h('div', { class: 'hint', text: m.text }));
+      else if (m.type === 'user') inner.append(h('div', { class: 'msg user' }, h('div', {}, h('div', { class: 'bubble', text: m.text }),
+        h('div', { class: 'meta', text: `${m.voice ? 'Voice · ' : ''}${ROLES[m.role] ? ROLES[m.role].label : m.role} · ${m.user} · ${timeOf(m.time)}` }))));
+      else if (m.pending) inner.append(h('div', { class: 'msg' }, h('div', { class: 'ai-mark' }, icon('spark', 16)), h('div', { class: 'answer' },
+        h('div', { class: 'answer-head' }, h('strong', { text: 'LaneSure AI' }), h('span', { text: 'Checking the records and the rules in force…' })), h('div', { class: 'answer-card' }, h('div', { class: 'typing' }, h('i'), h('i'), h('i'))))));
+      else if (m.type === 'error') inner.append(h('div', { class: 'msg' }, h('div', { class: 'ai-mark' }, icon('alert', 16)), h('div', { class: 'answer' },
+        h('div', { class: 'callout red' }, icon('alert', 16), h('div', {}, h('strong', { text: 'No answer was received. ' }), m.text, ' ', h('button', { class: 'btn sm', type: 'button', style: 'margin-left:8px', onclick: () => { const i = state.messages.indexOf(m); if (i > 0 && state.messages[i - 1].type === 'user') state.messages.splice(i - 1, 2); else if (i >= 0) state.messages.splice(i, 1); askCopilot(m.question); } }, 'Try again'))))));
+      else if (m.type === 'ai') {
+        const kind = (m.data.details || {}).kind;
+        inner.append(h('div', { class: 'msg' }, h('div', { class: 'ai-mark' }, icon('spark', 16)), h('div', { class: 'answer' },
+          h('div', { class: 'answer-head' }, h('strong', { text: 'LaneSure AI' }), h('span', { class: 'chip ' + (m.data.refused ? 'red' : m.data.value === 'not_found' ? '' : 'blue'), text: KIND_LABEL[kind] || 'Answer' }),
+            h('span', { text: `${timeOf(m.time)} · ${(m.ms / 1000).toFixed(1)} s` })), answerCard(m.data))));
+      }
+    }
+    requestAnimationFrame(() => {  // bring the latest question to the top, so a long answer is read from its start
+      const users = inner.querySelectorAll('.msg.user'); const last = users[users.length - 1];
+      if (last) threadEl.scrollTop = Math.max(0, last.offsetTop - 16); else threadEl.scrollTop = 0;
+    });
+  }
+  function renderComposer() {
+    if (!composerEl || !composerEl.isConnected) return;
+    const r = ROLES[state.role];
+    const box = h('div', { class: 'composer' });
+    if (state.voice === 'recording') {
+      const timer = h('span', { class: 'mono tnum', text: '0:00' });
+      recTimer && clearInterval(recTimer);
+      recTimer = setInterval(() => { const s = Math.floor((Date.now() - recStart) / 1000); timer.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 250);
+      box.append(h('div', { class: 'recording' }, h('span', { class: 'wave' }, h('i'), h('i'), h('i'), h('i'), h('i')), h('strong', { text: 'Listening…' }), timer, h('span', { class: 'grow', style: 'flex:1' }),
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => stopRecording(true) }, icon('x', 15), 'Cancel'),
+        h('button', { class: 'btn primary sm', type: 'button', onclick: () => stopRecording(false) }, icon('stop', 15), 'Stop and ask')));
+    } else if (state.voice === 'transcribing') {
+      box.append(h('div', { class: 'recording' }, h('span', { class: 'spinner' }), h('strong', { text: 'Transcribing your question…' })));
+    } else {
+      const ta = h('textarea', { id: 'composer-input', rows: '1', placeholder: 'Ask about a claim, a policy rule, an amount or an approval…', 'aria-label': 'Your question' });
+      const send = h('button', { class: 'send', type: 'button', 'aria-label': 'Send question', title: 'Send (Enter)' }, icon('send', 18));
+      const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 180) + 'px'; send.disabled = !ta.value.trim() || state.busy; };
+      ta.addEventListener('input', fit);
+      ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
+      const submit = () => { const q = ta.value.trim(); if (!q || state.busy) return; ta.value = ''; fit(); askCopilot(q); };
+      send.addEventListener('click', submit);
+      const speakToggle = h('label', { class: 'switch', title: 'Read each answer out loud' }, h('input', { type: 'checkbox', checked: state.speak ? true : null, onchange: e => { state.speak = e.target.checked; save(); if (!state.speak && 'speechSynthesis' in window) speechSynthesis.cancel(); } }), 'Read aloud');
+      box.append(ta, h('div', { class: 'composer-row' },
+        h('span', { class: 'who-chip' }, h('span', { class: 'avatar light', style: 'width:22px;height:22px;font-size:10px', text: r.short }), `Asking as ${r.label} · ${state.userId}`),
+        h('span', { class: 'grow' }), speakToggle,
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: newConversation, title: 'Forget the earlier questions and start again' }, icon('plus', 15), h('span', { class: 'lbl', text: 'New conversation' })),
+        h('button', { class: 'mic', type: 'button', 'aria-label': 'Ask by voice', title: 'Ask by voice', onclick: startRecording }, icon('mic', 18)), send));
+      setTimeout(() => { fit(); if (window.innerWidth > 820) ta.focus(); }, 0);
+    }
+    composerEl.replaceChildren(box, h('div', { class: 'hint', text: 'Enter to send · Shift + Enter for a new line · Answers cite the clause that decides them' }));
+  }
+  function newConversation() {
+    state.conv = newConv(); state.messages = []; save(); if ('speechSynthesis' in window) speechSynthesis.cancel();
+    renderThread(); renderComposer(); toast('New conversation started');
+  }
+  async function askCopilot(question, voice) {
+    if (state.busy) { toast('One question at a time: the previous answer is still being worked out.'); return; }
+    if (current.page !== 'copilot') { go('copilot', { q: question }); return; }
+    state.busy = true;
+    state.messages.push({ type: 'user', text: question, role: state.role, user: state.userId, time: Date.now(), voice: !!voice });
+    const pending = { type: 'ai', pending: true }; state.messages.push(pending);
+    renderThread(); renderComposer();
+    const t0 = performance.now();
+    try {
+      const data = await post('/ask', { question, user: who(), conversation_id: state.conv, detail: true });
+      const ms = performance.now() - t0;
+      Object.assign(pending, { pending: false, data, ms, time: Date.now(), question });
+      logAudit(question, data, 'AI Copilot', Math.round(ms));
+      if (state.speak) speak(data.answer);
+    } catch (e) {
+      Object.assign(pending, { type: 'error', pending: false, text: e.message, question });
+      toast(e.message, true);
+    }
+    state.busy = false; save(); renderThread(); renderComposer();
+  }
+  async function startRecording() {
+    if (state.busy) return;
+    if (!navigator.mediaDevices || !window.MediaRecorder) { browserSpeech(); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recorder = new MediaRecorder(stream); recChunks = []; recCancelled = false; recStart = Date.now();
+      recorder.ondataavailable = e => { if (e.data && e.data.size) recChunks.push(e.data); };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop()); clearInterval(recTimer);
+        if (recCancelled) { state.voice = 'idle'; renderComposer(); return; }
+        state.voice = 'transcribing'; renderComposer();
+        try {
+          const blob = new Blob(recChunks, { type: recorder.mimeType || 'audio/webm' });
+          const form = new FormData(); form.append('audio', blob, 'question.webm');
+          const r = await fetch('/listen', { method: 'POST', body: form });
+          if (!r.ok) throw new Error(`Transcription failed (status ${r.status}).`);
+          const d = await r.json();
+          state.voice = 'idle'; renderComposer();
+          if (d.text && d.text.trim()) { toast('Heard: ' + d.text.trim().slice(0, 120)); askCopilot(d.text.trim(), true); }
+          else toast('No speech was recognised. Please try again, or type the question.', true);
+        } catch (e) { state.voice = 'idle'; renderComposer(); toast(e.message || 'Transcription failed.', true); }
+      };
+      recorder.start(); state.voice = 'recording'; renderComposer();
+    } catch (e) {
+      const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+      toast(denied ? 'Microphone access was blocked. Allow the microphone for this site in your browser, then try again.' : 'No microphone could be used: ' + (e.message || e.name), true);
+    }
+  }
+  function stopRecording(cancel) { recCancelled = !!cancel; if (recorder && recorder.state !== 'inactive') recorder.stop(); else { state.voice = 'idle'; renderComposer(); } }
+  function browserSpeech() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { toast('This browser cannot record audio. Please type the question.', true); return; }
+    const rec = new SR(); rec.lang = 'en-IN';
+    rec.onresult = ev => askCopilot(ev.results[0][0].transcript, true);
+    rec.onerror = () => toast('Speech was not recognised. Please try again.', true);
+    rec.start(); toast('Listening…');
+  }
+
+  // ---------------------------------------------------------------- Overview
+  const STATUS_COLOR = { settled: '#16845B', approved: '#4CAF8A', assessed: '#365CF5', surveyed: '#7C93F8', intimated: '#B9C8FF', referred: '#D97706', rejected: '#C93636' };
+  async function pageOverview(view) {
+    const hour = new Date().getHours();
+    const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    const page = h('div', { class: 'page' }, pageHead(`${hello}, ${state.role === 'customer' ? 'welcome back' : 'Claims Team'}`, 'Your intelligent claims operations workspace.',
+      h('button', { class: 'btn primary', type: 'button', onclick: () => go('copilot') }, icon('spark', 16), 'Ask AI Copilot')));
+    const metrics = h('div', { class: 'grid g4' }, skeleton(), skeleton(), skeleton(), skeleton());
+    const lower = h('div', { class: 'grid g-main', style: 'margin-top:16px' }, skeleton(260), skeleton(260));
+    const bottom = h('div', { class: 'grid g-main', style: 'margin-top:16px' }, skeleton(200), skeleton(200));
+    page.append(metrics, lower, bottom); view.append(page);
+    let ov = null, hl = null, err = null;
+    try { [ov, hl] = await Promise.all([post('/workspace/overview', { user: who() }), loadHealth()]); } catch (e) { err = e; }
+    if (!page.isConnected) return;
+    if (err || !ov) { metrics.replaceWith(errorCard(err || new Error('No data'), () => render())); lower.remove(); bottom.remove(); return; }
+    const metric = (label, value, sub, ico) => h('div', { class: 'card metric' }, h('div', { class: 'label' }, icon(ico, 15), label), h('div', { class: 'num', text: value }), h('div', { class: 'sub', text: sub }));
+    const readable = hl ? hl.documents - (hl.unreadable || []).length : 0;
+    metrics.replaceChildren(
+      metric(isStaff() ? 'Total claims' : 'Your claims', num(ov.total), ov.scope, 'car'),
+      metric('Open claims', num(ov.open), 'Not yet settled or rejected', 'pulse'),
+      isStaff() ? metric('Awaiting a Claims Manager', num(ov.awaiting_manager), 'Status "referred"', 'alert') : metric('Settled', num(ov.by_status.settled || 0), 'Paid claims', 'check'),
+      hl ? metric('Documents indexed', num(hl.documents), `${num(hl.chunks)} clauses and passages · ${readable} of ${hl.documents} readable`, 'book') : metric('Documents indexed', 'n/a', 'Service health unavailable', 'book'));
+    // status distribution
+    const total = ov.total || 1; const order = ['settled', 'approved', 'assessed', 'surveyed', 'intimated', 'referred', 'rejected'].filter(s => ov.by_status[s]);
+    const dist = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Claims by status' }), h('p', { text: `${ov.scope} · as of ${ov.scenario_date}, read live from the claims database` }))),
+      ov.total ? h('div', { style: 'padding:18px 20px' }, h('div', { class: 'bar', role: 'img', 'aria-label': order.map(s => `${s} ${ov.by_status[s]}`).join(', ') }, order.map(s => h('span', { style: `width:${(ov.by_status[s] / total) * 100}%;background:${STATUS_COLOR[s]}`, title: `${s}: ${ov.by_status[s]}` }))),
+        h('div', { class: 'legend' }, order.map(s => h('span', {}, h('i', { style: `background:${STATUS_COLOR[s]}` }), `${cap(s)} `, h('strong', { class: 'tnum', style: 'color:var(--text)', text: num(ov.by_status[s]) })))))
+        : emptyState('car', 'No claims to show', 'This identity has no claims in the database.'));
+    const quick = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', { text: 'Quick actions' })), h('div', { class: 'actions' },
+      [['spark', 'Ask AI Copilot', 'Coverage, amounts, approvals, with the deciding clause', () => go('copilot')], ['car', 'Look up a claim', 'Status, payable amount, authority and deadline', () => go('claims')],
+       ['scale', 'Explore policy rules', 'Wordings, circulars and endorsements in force', () => go('policy')], ['pulse', 'Check system health', 'What was ingested and how it was read', () => go('knowledge')]]
+        .map(([ico, t, s, fn]) => h('button', { class: 'action', type: 'button', onclick: fn }, h('span', { class: 'ico' }, icon(ico, 17)), h('span', {}, h('strong', { text: t }), h('small', { text: s }))))));
+    lower.replaceChildren(dist, quick);
+    // health and activity
+    const healthCard = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'System health' }), h('p', { text: 'From GET /health' })), hl ? h('span', { class: 'chip ' + (hl.model_available && hl.embeddings ? 'green' : 'amber'), text: hl.model_available && hl.embeddings ? 'Operational' : 'Degraded' }) : h('span', { class: 'chip red', text: 'Unreachable' })),
+      hl ? h('div', { style: 'padding:16px 20px' }, h('dl', { class: 'kv' },
+        h('dt', { text: 'Language model' }), h('dd', {}, h('span', { class: 'chip ' + (hl.model_available ? 'green' : 'amber'), text: hl.model_available ? 'Available' : 'Unavailable: code-only answers' })),
+        h('dt', { text: 'Semantic search' }), h('dd', {}, h('span', { class: 'chip ' + (hl.embeddings ? 'green' : 'amber'), text: hl.embeddings ? 'Embeddings loaded' : 'Keyword search only' })),
+        h('dt', { text: 'Scenario date' }), h('dd', { text: new Date(hl.scenario_date + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) }),
+        h('dt', { text: 'Model calls since start' }), h('dd', { class: 'tnum', text: `${num(hl.model_calls.calls)} live · ${num(hl.model_calls.cache_hits)} from cache · ${num(hl.model_calls.failures)} failed` }),
+        h('dt', { text: 'Unreadable documents' }), h('dd', {}, (hl.unreadable || []).length ? (hl.unreadable || []).map(u => h('div', { class: 'mono', text: u })) : 'None')))
+        : h('div', { style: 'padding:16px 20px' }, h('div', { class: 'callout red' }, icon('alert', 16), 'The health endpoint did not respond.')));
+    const recent = myAudit().slice(-5).reverse();
+    const activity = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Recent activity' }), h('p', { text: 'Your questions in this browser session' })), h('button', { class: 'btn ghost sm', type: 'button', onclick: () => go('audit') }, 'View all')),
+      recent.length ? h('div', {}, recent.map(a => h('div', { style: 'padding:10px 20px;border-bottom:1px solid var(--border);display:flex;gap:10px;align-items:flex-start' },
+        h('span', { class: 'chip ' + (a.outcome === 'declined' ? 'red' : a.outcome === 'not found' ? '' : 'green'), text: cap(a.outcome) }),
+        h('div', { style: 'min-width:0;flex:1' }, h('div', { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap', text: a.question }), h('div', { class: 'muted', style: 'font-size:12px', text: `${timeOf(a.time)} · ${ROLES[a.role] ? ROLES[a.role].label : a.role} · ${a.origin}` })))))
+        : emptyState('clock', 'No activity yet', 'Questions you ask in this session appear here. The service itself keeps no activity history.'));
+    bottom.replaceChildren(healthCard, activity);
+  }
+
+  // ---------------------------------------------------------------- Claims Explorer
+  const CLAIM_RE = /CL[-\s]?(\d{2})[-\s]?(\d{7})/i;
+  function pageClaims(view) {
+    const page = h('div', { class: 'page' }, pageHead('Claims Explorer', 'Look up one claim by its ID. Everything shown is read from the claims database and worked out under the policy that governs the claim. Nothing here can change a claim.'));
+    const input = h('input', { class: 'input', style: 'flex:1;min-width:220px', placeholder: 'Claim ID, for example CL-26-0004802', value: current.params.id || '', 'aria-label': 'Claim ID', autocomplete: 'off' });
+    const result = h('div', { style: 'margin-top:16px' });
+    const run = () => { const m = input.value.match(CLAIM_RE); if (!m) { toast('Enter a claim ID in the form CL-26-0004802.', true); input.focus(); return; } go('claims', { id: `CL-${m[1]}-${m[2]}` }); };
+    const examples = state.role === 'customer' ? ['CL-26-0001231'] : ['CL-26-0004802', 'CL-26-0003895', 'CL-26-0002389', 'CL-26-0004501', 'CL-26-0002255'];
+    page.append(h('div', { class: 'card pad' }, h('form', { class: 'toolbar', onsubmit: e => { e.preventDefault(); run(); } }, input, h('button', { class: 'btn primary', type: 'submit' }, icon('search', 16), 'Look up')),
+      h('div', { class: 'toolbar', style: 'margin-top:12px' }, h('span', { class: 'muted', style: 'font-size:12.5px', text: 'Claims from the hackathon scenarios:' }), examples.map(id => h('button', { class: 'btn sm', type: 'button', onclick: () => go('claims', { id }) }, id)))), result);
+    view.append(page);
+    if (current.params.id) loadClaim(current.params.id, result, page); else result.append(h('div', { class: 'card' }, emptyState('car', 'Look up a claim', 'Enter a claim ID to see its status, the payable amount with every step, who may approve it and whether it was intimated on time, each with the clause that decides it.')));
+  }
+  async function loadClaim(id, result, page) {
+    result.replaceChildren(h('div', { class: 'grid g2' }, skeleton(170), skeleton(170)), h('div', { style: 'margin-top:16px' }, skeleton(240)));
+    const mine = state.role === 'customer' ? 'my ' : '';
+    const questions = [['status', `What is the status of ${mine}claim ${id}?`], ['payable', `Work out the payable amount on ${mine}claim ${id} under the policy terms.`],
+      ['approver', `Who has the authority to approve the payable amount on ${mine}claim ${id}?`], ['deadline', `Was ${mine}claim ${id} intimated on time?`]];
+    const got = {};
+    try {
+      for (const [key, q] of questions) {
+        const t0 = performance.now();
+        const data = await post('/ask', { question: q, user: who(), conversation_id: null, detail: true });
+        logAudit(q, data, 'Claims Explorer', Math.round(performance.now() - t0));
+        got[key] = data;
+        if (data.refused || data.value === 'not_found') break;
+      }
+    } catch (e) { if (page.isConnected) result.replaceChildren(errorCard(e, () => loadClaim(id, result, page))); return; }
+    if (!page.isConnected) return;
+    const first = got.status;
+    if (first && first.refused) { result.replaceChildren(h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', { text: id }), h('span', { class: 'chip red', text: 'Access declined' })), h('div', { style: 'padding:16px 20px' }, answerCard(first, { bare: true })))); return; }
+    if (first && first.value === 'not_found') { result.replaceChildren(h('div', { class: 'card' }, emptyState('search', `No claim ${id}`, first.answer))); return; }
+    const section = (title, data) => data ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', { text: title }), h('span', { class: 'chip blue', text: 'Worked out in code' })), h('div', { style: 'padding:14px' }, answerCard(data, { bare: true }))) : null;
+    result.replaceChildren(
+      h('div', { class: 'toolbar', style: 'justify-content:space-between;margin-bottom:12px' }, h('h2', { style: 'font-size:18px', text: 'Claim ' + id }),
+        h('button', { class: 'btn', type: 'button', onclick: () => { go('copilot'); setTimeout(() => { const ta = $('#composer-input'); if (ta) { ta.value = `On claim ${id}: `; ta.focus(); } }, 60); } }, icon('spark', 16), 'Ask Copilot about this claim')),
+      h('div', { class: 'grid g2' }, section('Status', got.status), section('Intimation deadline', got.deadline)),
+      h('div', { class: 'grid', style: 'margin-top:16px' }, section('Payable amount', got.payable), section('Approval authority', got.approver)));
+  }
+
+  // ---------------------------------------------------------------- Policy Intelligence and Knowledge Base
+  async function loadKnowledge() {
+    if (!state.knowledge) state.knowledge = await post('/workspace/knowledge', { user: who() });
+    return state.knowledge;
+  }
+  function restrictedCard() {
+    return h('div', { class: 'card' }, emptyState('shield', 'Available to claims staff', 'The registers and the document inventory are internal to the claims desk. You can still ask the AI Copilot what your policy covers; it answers from the wording that governs your policy.',
+      h('button', { class: 'btn primary', type: 'button', onclick: () => go('copilot') }, icon('spark', 16), 'Ask AI Copilot')));
+  }
+  const RULE_TOPICS = [['Intimation deadline', 'How soon must an own-damage claim be intimated?'], ['Depreciation', 'What depreciation applies to plastic parts?'], ['Deductibles', 'What is the compulsory deductible for a 1,600 cc car?'],
+    ['Nil Depreciation', 'How many claims a year does the Nil Depreciation add-on cover?'], ['Towing', 'What is the towing limit within a Metro City?'], ['Survey', 'When must a claim be surveyed physically?'],
+    ['Approval authority', 'Up to what payable amount can a Claims Executive approve?'], ['No Claim Bonus', 'What happens to the No Claim Bonus after a paid claim?']];
+  async function pagePolicy(view) {
+    const page = h('div', { class: 'page' }, pageHead('Policy Intelligence', 'Which rule is in force. The wording a policy follows is picked by its start date; circulars and endorsements change rules for a period, and are tracked here as issued, withdrawn or only proposed.'));
+    const body = h('div', { class: 'grid' }, skeleton(150), skeleton(260)); page.append(body); view.append(page);
+    const topics = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Ask about a rule' }), h('p', { text: 'Opens the AI Copilot with the question' }))),
+      h('div', { class: 'toolbar', style: 'padding:14px 20px' }, RULE_TOPICS.map(([t, q]) => h('button', { class: 'btn sm', type: 'button', title: q, onclick: () => go('copilot', { q }) }, t))));
+    if (!isStaff()) { body.replaceChildren(restrictedCard(), topics); return; }
+    let k; try { k = await loadKnowledge(); } catch (e) { if (page.isConnected) body.replaceChildren(errorCard(e, () => render())); return; }
+    if (!page.isConnected) return;
+    const wordings = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Policy wording versions' }), h('p', { text: 'Clause A1 of each wording says which policies it applies to, by start date' }))),
+      h('div', { class: 'grid g3', style: 'padding:16px 20px' }, k.wordings.map(w => h('div', { class: 'stat' + (w.current ? ' hit' : '') }, h('small', { text: w.current ? 'Current wording for new policies' : 'Still governs policies that started in its period' }),
+        h('b', { text: 'Version ' + w.version }), h('div', { class: 'muted', style: 'font-size:12.5px;margin-top:4px', text: w.to === 'onwards' ? `Policies starting on or after ${w.from}` : `Policies starting ${w.from} to ${w.to}` }),
+        h('div', { class: 'row', style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:8px' }, h('span', { class: 'chip outline', text: 'Intimation: ' + w.intimation_limit }), h('span', { class: 'chip outline', text: w.consumables_cap ? 'Consumables cap ' + inr(w.consumables_cap) : 'Consumables in full' })),
+        h('div', { class: 'src-file', style: 'margin-top:8px', text: w.file })))));
+    const endo = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Endorsements to the Motor Claims Manual' }), h('p', { text: `Annexure C, as of ${k.as_of}. Only an approved endorsement past its effective date is in force.` }))),
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['No.', 'Amends', 'Change', 'Effective', 'Status'].map(t => h('th', { text: t })))),
+        h('tbody', {}, k.endorsements.map(e => h('tr', {}, h('td', { class: 'mono', text: e.no }), h('td', { text: e.amends }), h('td', { text: e.change }), h('td', { style: 'white-space:nowrap', text: e.effective }),
+          h('td', {}, h('span', { class: 'chip ' + (e.in_force ? 'green' : /withdrawn/i.test(e.stated_status) ? '' : 'amber'), text: e.in_force ? 'In force' : e.stated_status }))))))));
+    let filter = 'all';
+    const circBody = h('tbody');
+    const drawCirc = () => circBody.replaceChildren(...k.circulars.filter(c => filter === 'all' || (filter === 'in' ? c.in_force : !c.in_force)).map(c => h('tr', {},
+      h('td', { class: 'mono', style: 'white-space:nowrap', text: c.number }), h('td', { style: 'white-space:nowrap', text: c.date }), h('td', {}, c.subject, c.scanned ? h('span', { class: 'chip outline', style: 'margin-left:8px', text: 'Scanned' }) : null, c.type !== 'Circular' ? h('span', { class: 'chip outline', style: 'margin-left:8px', text: c.type }) : null),
+      h('td', {}, h('span', { class: 'chip ' + (c.in_force ? 'green' : ''), text: c.in_force ? 'In force' : 'No effect' }), h('div', { class: 'muted', style: 'font-size:12px;margin-top:4px;max-width:44ch', text: c.status_note })))));
+    const seg = h('div', { class: 'seg' }, [['all', 'All'], ['in', 'In force'], ['out', 'No effect']].map(([v, t]) => h('button', { type: 'button', class: v === 'all' ? 'on' : '', onclick: e => { filter = v; [...seg.children].forEach(b => b.classList.remove('on')); e.currentTarget.classList.add('on'); drawCirc(); } }, t)));
+    const circ = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: `Circulars and regional memos · ${k.circulars.length}` }), h('p', { text: 'A later circular prevails; a withdrawn or lapsed one has no effect (Motor Claims Manual, section 2)' })), seg),
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Number', 'Date', 'Subject', 'Status today'].map(t => h('th', { text: t })))), circBody)));
+    drawCirc();
+    const garages = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Cashless network changes' }), h('p', { text: `${k.garages_listed} garages in the register as of ${k.garage_register_as_of}; later weekly bulletins change it` }))),
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Garage', 'From', 'Change', 'Bulletin'].map(t => h('th', { text: t })))),
+        h('tbody', {}, k.garage_changes.map(g => h('tr', {}, h('td', { class: 'mono', text: g.garage }), h('td', { style: 'white-space:nowrap', text: g.date }),
+          h('td', {}, h('span', { class: 'chip ' + (g.cashless ? 'green' : 'amber'), text: g.cashless ? 'Back in or joined the network' : 'Suspended' }), g.corrected ? h('span', { class: 'chip outline', style: 'margin-left:6px', text: 'Date corrected by a later bulletin' }) : null), h('td', { class: 'mono', text: g.source })))))));
+    body.replaceChildren(topics, wordings, endo, circ, garages);
+  }
+  const FLAG_LABEL = { text_layer_mismatch: 'Hidden text layer disagrees with the scan', tracked_changes: 'Tracked changes not accepted', hidden_sheets: 'Hidden sheets read', formulas_computed: 'Formulas calculated', protected: 'Password-protected', damaged: 'Damaged file', has_image_text: 'Text read from an image' };
+  const MODALITY = { text_pdf: 'Text PDF', scan_pdf: 'Scanned PDF', image: 'Image', audio: 'Audio', docx: 'Word', xlsx: 'Excel', csv: 'CSV', markdown: 'Markdown', other: 'Other' };
+  async function pageKnowledge(view) {
+    const page = h('div', { class: 'page' }, pageHead('Knowledge Base', 'What the assistant read from LaneSure\'s data room when it started, and how each file was read. This is an index, not a document management system: files are not added or edited here.'));
+    const tiles = h('div', { class: 'grid g4' }, skeleton(), skeleton(), skeleton(), skeleton()); const rest = h('div', { style: 'margin-top:16px' }, skeleton(300));
+    page.append(tiles, rest); view.append(page);
+    const hl = await loadHealth(); if (!page.isConnected) return;
+    if (!hl) { tiles.replaceWith(errorCard(state.healthError || new Error('Health unavailable'), () => render())); rest.remove(); return; }
+    const tile = (label, value, sub) => h('div', { class: 'card metric' }, h('div', { class: 'label', text: label }), h('div', { class: 'num', text: value }), h('div', { class: 'sub', text: sub }));
+    tiles.replaceChildren(tile('Documents indexed', num(hl.documents), Object.entries(hl.by_kind).map(([k, n]) => `${n} ${MODALITY[k] || k}`).join(' · ')),
+      tile('Clauses and passages', num(hl.chunks), 'One per clause, section, endorsement, paragraph or sheet'),
+      tile('Unreadable', num((hl.unreadable || []).length), (hl.unreadable || []).length ? 'Reported as unreadable, never guessed at' : 'Every file was read'),
+      tile('Search', hl.embeddings ? 'Hybrid' : 'Keyword', hl.embeddings ? 'Keyword and embeddings, fused' : 'Embeddings unavailable'));
+    if (!isStaff()) { rest.replaceChildren(restrictedCard()); return; }
+    let k; try { k = await loadKnowledge(); } catch (e) { if (page.isConnected) rest.replaceChildren(errorCard(e, () => render())); return; }
+    if (!page.isConnected) return;
+    let text = '', type = '', status = 'all';
+    const types = [...new Set(k.documents.map(d => d.type))].sort();
+    const tbody = h('tbody'); const count = h('p');
+    const draw = () => {
+      const rows = k.documents.filter(d => (!text || (d.file + ' ' + d.type + ' ' + d.folder).toLowerCase().includes(text)) && (!type || d.type === type) && (status === 'all' || (status === 'in' ? d.status === 'In force' : d.status !== 'In force')));
+      count.textContent = `${rows.length} of ${k.documents.length} documents`;
+      tbody.replaceChildren(...(rows.length ? rows.flatMap(d => {
+        const detail = h('tr', { hidden: true }, h('td', { colspan: '5', style: 'background:#FBFCFD' }, h('dl', { class: 'kv' },
+          h('dt', { text: 'Folder' }), h('dd', { class: 'mono', text: d.folder || '(top level)' }),
+          h('dt', { text: 'How it was read' }), h('dd', { text: d.read_notes.length ? d.read_notes.join(' ') : 'Read as text; nothing unusual.' }),
+          h('dt', { text: 'Status' }), h('dd', { text: d.status + (d.status_note ? '. ' + d.status_note : '. May be cited as a rule according to its authority.') }),
+          h('dt', { text: 'Indexed as' }), h('dd', { text: `${d.chunks} clause(s) or passage(s)` + (d.restricted ? ' · restricted to Claims Managers' : '') }))));
+        const row = h('tr', { class: 'rowbtn', tabindex: '0', onclick: () => { detail.hidden = !detail.hidden; }, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); detail.hidden = !detail.hidden; } } },
+          h('td', {}, h('div', { class: 'mono', style: 'overflow-wrap:anywhere', text: d.file }), h('div', { style: 'display:flex;gap:5px;flex-wrap:wrap;margin-top:5px' }, d.flags.map(f => h('span', { class: 'chip ' + (f === 'text_layer_mismatch' || f === 'damaged' ? 'amber' : 'outline'), text: FLAG_LABEL[f] || f })), d.restricted ? h('span', { class: 'chip outline', text: 'Restricted' }) : null)),
+          h('td', { text: d.type }), h('td', { text: MODALITY[d.modality] || d.modality }), h('td', { class: 'tnum', text: num(d.chunks) }),
+          h('td', {}, h('span', { class: 'chip ' + (d.unreadable ? 'amber' : d.status === 'In force' ? 'green' : ''), text: d.unreadable ? 'Unreadable' : d.status })));
+        return [row, detail];
+      }) : [h('tr', {}, h('td', { colspan: '5' }, emptyState('search', 'No documents match', 'Change the search or the filters.')))]));
+    };
+    const seg = h('div', { class: 'seg' }, [['all', 'All'], ['in', 'In force'], ['out', 'No effect']].map(([v, t]) => h('button', { type: 'button', class: v === 'all' ? 'on' : '', onclick: e => { status = v; [...seg.children].forEach(b => b.classList.remove('on')); e.currentTarget.classList.add('on'); draw(); } }, t)));
+    rest.replaceChildren(h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Document inventory' }), count),
+      h('div', { class: 'toolbar' }, h('input', { class: 'input', style: 'width:200px', type: 'search', placeholder: 'Filter by name', 'aria-label': 'Filter documents by name', oninput: e => { text = e.target.value.trim().toLowerCase(); draw(); } }),
+        h('select', { class: 'select', 'aria-label': 'Filter by type', onchange: e => { type = e.target.value; draw(); } }, h('option', { value: '', text: 'All types' }), types.map(t => h('option', { value: t, text: t }))), seg)),
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Document', 'Type', 'Format', 'Passages', 'Status'].map(t => h('th', { text: t })))), tbody))));
+    draw();
+  }
+
+  // ---------------------------------------------------------------- Audit and Settings
+  function pageAudit(view) {
+    const mine = myAudit();
+    const exportBtn = h('button', { class: 'btn', type: 'button', disabled: mine.length ? null : true, onclick: () => {
+      const blob = new Blob([JSON.stringify(mine.map(a => ({ ...a, time: new Date(a.time).toISOString() })), null, 2)], { type: 'application/json' });
+      const a = h('a', { href: URL.createObjectURL(blob), download: 'lanesure-session-activity.json' }); document.body.append(a); a.click(); a.remove(); toast('Session activity exported');
+    } }, icon('download', 16), 'Export JSON');
+    const clearBtn = h('button', { class: 'btn ghost', type: 'button', disabled: mine.length ? null : true, onclick: () => { state.audit = state.audit.filter(a => !mine.includes(a)); save(); render(); toast('Your session activity was cleared'); } }, 'Clear');
+    const page = h('div', { class: 'page' }, pageHead('Audit & Activity', `Every question asked as ${ROLES[state.role].label} ${state.userId} in this session: what was decided and which sources were cited.`, exportBtn, clearBtn),
+      h('div', { class: 'callout blue', style: 'margin-bottom:16px' }, icon('info', 16), h('div', { text: 'This record is kept in this browser session only and disappears when the tab closes. The service stores no audit history; a production deployment would write these events to a tamper-evident log on the server.' })));
+    const rows = mine.slice().reverse();
+    page.append(h('div', { class: 'card' }, rows.length ? h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Time', 'Asked by', 'Question', 'Outcome', 'Short answer', 'Sources'].map(t => h('th', { text: t })))),
+      h('tbody', {}, rows.flatMap(a => {
+        const detail = h('tr', { hidden: true }, h('td', { colspan: '6', style: 'background:#FBFCFD' }, h('dl', { class: 'kv' }, h('dt', { text: 'Response' }), h('dd', { text: a.answer }), h('dt', { text: 'Evidence sources' }), h('dd', {}, a.sources.length ? a.sources.map(s => h('div', { class: 'mono', text: s })) : 'None cited'),
+          h('dt', { text: 'Asked from' }), h('dd', { text: `${a.origin} · answered in ${(a.ms / 1000).toFixed(1)} s` }))));
+        const row = h('tr', { class: 'rowbtn', tabindex: '0', onclick: () => { detail.hidden = !detail.hidden; }, onkeydown: e => { if (e.key === 'Enter') detail.hidden = !detail.hidden; } },
+          h('td', { style: 'white-space:nowrap', class: 'tnum', text: new Date(a.time).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) }),
+          h('td', { style: 'white-space:nowrap' }, (ROLES[a.role] ? ROLES[a.role].label : a.role), h('div', { class: 'mono muted', text: a.user })), h('td', { style: 'max-width:420px;overflow-wrap:anywhere', text: a.question }),
+          h('td', {}, h('span', { class: 'chip ' + (a.outcome === 'declined' ? 'red' : a.outcome === 'not found' ? '' : 'green'), text: cap(a.outcome) })), h('td', { style: 'max-width:160px;overflow-wrap:anywhere', text: a.value || '—' }), h('td', { class: 'tnum', text: String(a.sources.length) }));
+        return [row, detail];
+      }))))
+      : emptyState('clock', 'Nothing recorded yet', 'Ask a question in the AI Copilot or look up a claim; each request appears here with its outcome and evidence.', h('button', { class: 'btn primary', type: 'button', onclick: () => go('copilot') }, icon('spark', 16), 'Ask AI Copilot'))));
+    view.append(page);
+  }
+  function pageSettings(view) {
+    const roleSel = h('select', { class: 'select', id: 'set-role' }, Object.entries(ROLES).map(([k, r]) => h('option', { value: k, text: r.label, selected: k === state.role ? true : null })));
+    const idInput = h('input', { class: 'input', id: 'set-id', value: state.userId, autocomplete: 'off', spellcheck: 'false' });
+    const blurb = h('p', { class: 'muted', style: 'font-size:12.5px;margin-top:8px', text: ROLES[state.role].blurb });
+    roleSel.addEventListener('change', () => { idInput.value = ROLES[roleSel.value].id; blurb.textContent = ROLES[roleSel.value].blurb; });
+    const page = h('div', { class: 'page', style: 'max-width:820px' }, pageHead('Settings', 'Preferences for this browser session.'),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h3', { text: 'Identity' }), h('p', { text: 'Who the assistant treats as asking' }))),
+        h('form', { style: 'padding:16px 20px', onsubmit: e => { e.preventDefault(); const id = idInput.value.trim(); if (!id) { toast('Enter a user ID such as ST-003 or CU-11971.', true); return; } switchRole(roleSel.value, id); } },
+          h('div', { class: 'grid g2' }, h('div', { class: 'field' }, h('label', { for: 'set-role', text: 'Role' }), roleSel), h('div', { class: 'field' }, h('label', { for: 'set-id', text: 'User ID' }), idInput)), blurb,
+          h('div', { class: 'callout', style: 'margin-top:12px' }, icon('shield', 16), h('div', { text: 'Per the hackathon brief the service treats the caller as already signed in, so this stands in for the sign-in a real deployment would have. Access rules, masking and refusals are enforced by the service for whichever role is sent; this page cannot widen them.' })),
+          h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn primary', type: 'submit' }, 'Apply identity')))),
+      h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('h3', { text: 'Voice' })), h('div', { style: 'padding:16px 20px;display:flex;flex-direction:column;gap:12px' },
+        h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: state.speak ? true : null, onchange: e => { state.speak = e.target.checked; save(); toast(state.speak ? 'Answers will be read aloud' : 'Read aloud is off'); } }), 'Read every Copilot answer out loud'),
+        h('p', { class: 'muted', style: 'font-size:12.5px', text: `Voice input records in the browser and is transcribed by the service (POST /listen). Speech output uses this browser's own voices${'speechSynthesis' in window ? '' : ', which this browser does not provide'}.` }))),
+      h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('h3', { text: 'Session' })), h('div', { class: 'toolbar', style: 'padding:16px 20px' },
+        h('button', { class: 'btn', type: 'button', onclick: () => { newConversation(); } }, icon('plus', 16), 'Start a new conversation'),
+        h('button', { class: 'btn', type: 'button', onclick: () => { state.audit = state.audit.filter(a => !(a.role === state.role && a.user === state.userId)); save(); toast('Your session activity was cleared'); } }, 'Clear my session activity'))),
+      h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('h3', { text: 'About this service' })), h('div', { style: 'padding:16px 20px' }, h('dl', { class: 'kv' },
+        h('dt', { text: 'Answer endpoint' }), h('dd', { class: 'mono', text: 'POST /ask' }), h('dt', { text: 'API reference' }), h('dd', {}, h('a', { href: '/docs', target: '_blank', rel: 'noopener', text: 'Open /docs' })),
+        h('dt', { text: 'Health' }), h('dd', {}, h('a', { href: '/health', target: '_blank', rel: 'noopener', text: 'Open /health' })),
+        h('dt', { text: 'Source code' }), h('dd', {}, h('a', { href: 'https://github.com/devaramanelohith/fde-academy-hackathon-ragnarok', target: '_blank', rel: 'noopener', text: 'github.com/devaramanelohith/fde-academy-hackathon-ragnarok' })),
+        h('dt', { text: 'Data' }), h('dd', { text: 'LaneSure General Insurance is a fictional company. Every name, number and record is synthetic.' })))));
+    view.append(page);
+  }
+
+  // ---------------------------------------------------------------- wiring
+  $('#collapse').addEventListener('click', () => { state.collapsed = !state.collapsed; save(); renderShell(); });
+  $('#menu').addEventListener('click', () => { $('#app').classList.add('nav-open'); $('#scrim').hidden = false; });
+  $('#scrim').addEventListener('click', () => { $('#app').classList.remove('nav-open'); $('#scrim').hidden = true; });
+  $('#avatar').addEventListener('click', e => { e.stopPropagation(); toggleMenu(); });
+  $('#profile').addEventListener('click', e => { e.stopPropagation(); go('settings'); });
+  $('#health').addEventListener('click', () => go('knowledge'));
+  document.addEventListener('click', e => { if (!$('#role-menu').hidden && !e.target.closest('.menu-wrap')) toggleMenu(false); });
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#search-input').focus(); $('#search-input').select(); }
+    if (e.key === 'Escape') { toggleMenu(false); $('#app').classList.remove('nav-open'); $('#scrim').hidden = true; }
+  });
+  $('#search').addEventListener('submit', e => {
+    e.preventDefault(); const input = $('#search-input'); const q = input.value.trim(); if (!q) return;
+    const m = q.match(CLAIM_RE); input.value = ''; input.blur();
+    if (m && q.replace(CLAIM_RE, '').trim().length < 3) go('claims', { id: `CL-${m[1]}-${m[2]}` }); else go('copilot', { q });
+  });
+  if (!/Mac|iPhone|iPad/.test(navigator.platform || '')) $('#search-kbd').textContent = 'Ctrl K';
+  window.addEventListener('hashchange', route);
+  route(); loadHealth(); setInterval(loadHealth, 60000);
+})();

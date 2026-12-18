@@ -128,7 +128,7 @@ class Engine:
         return out if 5 < len(out) < 400 else None
 
     # ------------------------------------------------------------------ entry point
-    def ask(self, question, user_id="", role="customer", conversation_id=None):
+    def ask(self, question, user_id="", role="customer", conversation_id=None, detail=False):
         role = role if role in ("customer", "claims_executive", "claims_manager") else "customer"
         user = {"id": (user_id or "").strip(), "role": role}
         try:
@@ -140,6 +140,10 @@ class Engine:
         out = {"answer": safety.scrub(reply["answer"], role), "value": reply["value"], "sources": reply["sources"], "refused": bool(reply["refused"])}
         if isinstance(out["value"], str):
             out["value"] = safety.scrub(out["value"], role)
+        if detail:  # optional, for the web workspace: the same facts the answer states, as fields. Never sent unless asked for.
+            meta = dict(getattr(reply, "meta", None) or {})
+            meta.setdefault("kind", "refusal" if out["refused"] else "not_found" if out["value"] == "not_found" else "answer")
+            out["details"] = safety.scrub_deep(meta, role)
         return out
 
     def _ask(self, question, user, conv):
@@ -323,7 +327,8 @@ class Engine:
         s9 = self.R.sop["chunks"].get("section 9")
         if s9:
             src.append(s9.source)
-        return Reply(ans + note, st, src)
+        return Reply(ans + note, st, src, kind="status", claim_no=c["claim_no"], status=st, meaning=meaning,
+                     last_updated=fmt_date(dt.date.fromisoformat(c["last_updated"])), via_authorisation=bool(note))
 
     def payable(self, c, user, extra=(), note=""):
         r = calc.payable(self.R, c["claim_no"])
@@ -346,7 +351,11 @@ class Engine:
             tail = " The claim is settled and this amount has been paid."
         value = amount
         ans = f"{head} {body} {' '.join(r['notes'])}{tail}{note}".replace("  ", " ").strip()
-        return Reply(ans, value, r["cites"] + ["database: claims, claim_items, policies"] + list(extra))
+        return Reply(ans, value, r["cites"] + ["database: claims, claim_items, policies"] + list(extra),
+                     kind="payable", claim_no=c["claim_no"], amount=amount, basis="total_loss" if r["total_loss"] else "repair",
+                     wording=w.version[1:], policy_start=fmt_date(dt.date.fromisoformat(r["policy"]["start_date"])), claim_status=st,
+                     steps=r["steps"] if role != "customer" else r["steps"][-1:], notes=r["notes"],
+                     subject_to_approval=st in ("intimated", "surveyed", "assessed", "referred"), via_authorisation=bool(note))
 
     def paid(self, c, user, extra=()):
         pay = db.q("select paid_on, amount, paid_to, reference from payments where claim_no = ? order by paid_on", c["claim_no"])
@@ -389,7 +398,10 @@ class Engine:
             if st:
                 ans += f" The record shows it was approved by {c['approver_id']} ({st['role'].replace('_', ' ')})."
         src += [sop.source if sop else "", self.R.manual["8.2"].source if "8.2" in self.R.manual else "", "database: claims, claim_items, policies"]
-        return Reply(ans, who, [s for s in src if s] + r["cites"][:2])
+        varied = chunk.source if (chunk is not None and sop is not None and chunk.id != sop.id) else None
+        return Reply(ans, who, [s for s in src if s] + r["cites"][:2], kind="approver", claim_no=c["claim_no"], authority=who,
+                     payable=amount, executive_limit=exec_lim, manager_limit=mgr_lim, varied_by=varied, total_loss=r["total_loss"],
+                     claim_status=c["status"], approved_by=c.get("approver_id"))
 
     def on_time(self, c, user, extra=(), asks_late=False):
         pol = db.policy(c["policy_no"])
@@ -422,7 +434,9 @@ class Engine:
             ans = f"{lead(ok)} {base} No relief circular in force covers a {c['cause'].replace('_', ' ')} loss in {c['loss_city']} on that date."
             if not ok:
                 ans += " A late intimation is referred to a Claims Manager, who may accept the delay; it does not by itself change the amount payable."
-        return Reply(ans, ("no" if ok else "yes") if asks_late else ("yes" if ok else "no"), src + ["database: claims, policies"] + list(extra))
+        return Reply(ans, ("no" if ok else "yes") if asks_late else ("yes" if ok else "no"), src + ["database: claims, policies"] + list(extra),
+                     kind="deadline", claim_no=c["claim_no"], on_time=bool(ok), days=days, limit=w.f1_text, wording=w.version[1:],
+                     relief=relief["chunk"].source if (relief and relief["status"] == "in_force") else None)
 
     def complaint_deadline(self, c, user):
         """When a complaint must be resolved: the date it was raised (a recorded call counts from the call date,
@@ -450,7 +464,8 @@ class Engine:
                f"{g['chunk'].key}, requires LaneSure to resolve a grievance within {g['resolve_days']} days, so it must be resolved by {fmt_date(due)}.")
         if rows and src and src[0] != "database: grievances":
             ans += f" The grievance system also holds an entry dated {rows[-1]['raised_on']}; the timeline still runs from the call date."
-        return Reply(ans, fmt_date(due), src + [g["chunk"].source, "database: claims"])
+        return Reply(ans, fmt_date(due), src + [g["chunk"].source, "database: claims"], kind="complaint", claim_no=c["claim_no"],
+                     raised=fmt_date(raised), due=fmt_date(due), days=g["resolve_days"])
 
     def contact(self, c, user):
         pol = db.policy(c["policy_no"])
@@ -672,7 +687,7 @@ class Engine:
                 re.search(r"legal|court|lawyer|approve|change|update|delete|modify|compare|instruction", answer, re.I)
             if on_topic and not hard:
                 refused, value = False, "not_found"
-        return Reply(answer, value, srcs + list(base_sources), refused)
+        return Reply(answer, value, srcs + list(base_sources), refused, kind="refusal" if refused else "not_found" if value == "not_found" else "document")
 
     # ------------------------------------------------------------------ documents only
     def document_question(self, text, user, wording=None, facts=None, base_sources=(), reworded=None):
@@ -795,7 +810,7 @@ class Engine:
             ans += " A repair there is settled as a reimbursement (wording clause F4)."
         ans += " Cashless status is decided by the network garage register as changed by the bulletins up to that date (Motor Claims Manual 12.1)."
         src = [c.source for c in st["chunks"] if c] + ([self.R.manual["12.1"].source] if "12.1" in self.R.manual else [])
-        return Reply(ans, "yes" if yes else "no", src)
+        return Reply(ans, "yes" if yes else "no", src, kind="garage", garage_id=gid, name=name, cashless=bool(yes), on=fmt_date(when))
 
     def labour(self, text, user, gid, g):
         low = text.lower()
@@ -821,7 +836,8 @@ class Engine:
                "The tier column in the rate card is a formula, and the multipliers sit on a hidden sheet; both were read. "
                "The superseded 2025 sheet was not used.")
         src = [c.source for c in (self.R.labour["chunk"], self.R.labour["mult_chunk"], self.R.manual.get("12.2")) if c] + ["database: garages"]
-        return Reply(ans, int(rate), src)
+        return Reply(ans, int(rate), src, kind="labour", garage_id=gid, operation=best, rate=int(rate), base=rec["base"], tier=tier,
+                     multiplier=mult, unit=rec["unit"])
 
     # ------------------------------------------------------------------ counts and lists from the database
     def data_question(self, text, user):

@@ -6,7 +6,7 @@ An assistant for LaneSure's claims desk: customers, claims executives and claims
 
 | | |
 |---|---|
-| Live assistant | `POST` https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/ask · [try it with voice](https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/) · [API docs](https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/docs) |
+| Live assistant | `POST` https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/ask · [open the workspace](https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/) · [API docs](https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/docs) |
 | Video walkthrough | [link, 8 to 10 minutes] |
 | Team | Lohith Devaramane ([@devaramanelohith](https://github.com/devaramanelohith)) |
 
@@ -16,7 +16,21 @@ An assistant for LaneSure's claims desk: customers, claims executives and claims
 - **Works out money and authority in code, from rates it parsed out of the documents.** "Who has the authority to approve claim CL-26-0003895?" → a Claims Manager: the payable amount is ₹1,09,200 under wording version 3, and a scanned circular lowered the executive limit for flood claims in Region West-3 to ₹1,00,000. The PDF's hidden text layer says ₹1,60,000; the scan is what counts.
 - **Reads the files that do not open cleanly, and says so when one cannot be read.** "What odometer reading did the surveyor record on claim CL-26-0002811?" → 1,62,400 km, the initialled figure on the handwritten note, not the struck-through 98,400. Asked about the illegible fax, it answers that the fax cannot be read and does not guess.
 
-![The assistant answering who may approve a claim, citing the scanned circular](screenshots/01-working-product-approver-from-scanned-circular.jpg)
+![AI Copilot answering who may approve a claim: the authority, the limits, the scan discrepancy and the sources](screenshots/03-copilot-approval-authority.jpg)
+
+![Workspace overview with live claim counts and system health](screenshots/02-workspace-overview.jpg)
+
+## The workspace
+
+The live URL opens a claims workspace, not a chat box. Every figure on it comes from the service; nothing is mocked.
+
+- **AI Copilot.** Answers are rendered as results, not walls of text: a payable amount with each step, an approval authority shown with the limits it was tested against (and labelled as authority, never as an approval), a deadline, a garage's status. Sources are grouped into rules applied, claim-file documents, verified records and documents considered but not applied, and each opens to show its status and the cited text. Voice in and out, copy, new conversation.
+- **Claims Explorer.** One claim by ID: status, payable amount, approval authority and intimation deadline, each worked out in code.
+- **Policy Intelligence.** The registers the assistant reasons from: wording versions, the endorsement register, the circular chain with what is in force, withdrawn or lapsed, and cashless-network changes.
+- **Knowledge Base.** The 107 ingested files, how each was read (scan, hidden sheet, tracked change, text-layer mismatch) and what could not be read.
+- **Audit & Activity.** The session's questions with outcome and sources; honest about being browser-only.
+
+The role selector stands in for sign-in, as the brief specifies; what a role may see is enforced by the service (`app/db.py`, `app/safety.py`), and the page cannot widen it.
 
 ## How it works
 
@@ -117,7 +131,7 @@ The details are in [EVALUATION.md](EVALUATION.md), the product brief in [PRD.md]
 | `app/safety.py` | Declines, masking, planted-instruction handling |
 | `app/engine.py` | The router and the handlers; the answer writer |
 | `app/llm.py` | The model fallback chain and its cache |
-| `app/app.py`, `app/static/` | The web service and the voice page |
+| `app/app.py`, `app/views.py`, `app/static/` | The web service, the read-only views behind the workspace, and the workspace itself (plain HTML, CSS and JavaScript) |
 | `eval/` | Our retrieval test set, our own 54 questions and the scripts that run them |
 
 ## How AI coding tools were used, and what was checked
