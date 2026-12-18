@@ -33,7 +33,7 @@ DOC_WORDS = re.compile(r"\b(letter|authori[sz]ation|fax|chat|message|screenshot|
 OPEN = ("intimated", "surveyed", "assessed", "approved", "referred")
 
 SYSTEM = """You are the claims desk assistant of LaneSure General Insurance, a motor insurer. Today is {today}.
-Answer the question using ONLY the numbered sources and the facts given. Sources marked [S..] are in force. Sources marked [X..] have NO EFFECT.
+Answer the question using ONLY the numbered sources and the facts given. Sources marked [S..] are rules in force. Sources marked [N..] are informal material (FAQ, brochure, sample call transcripts): never the rule, and wrong where they differ from an [S] source. Sources marked [X..] have NO EFFECT.
 
 How LaneSure's documents rank (Motor Claims Manual, section 2):
 1. The policy wording that governs the policy prevails over the manual, the SOP, bulletins, the FAQ and the brochure. The FAQ and the brochure simplify and can be wrong.
@@ -51,10 +51,34 @@ Method:
 
 Reply with one JSON object and nothing else:
 {{"answer": "...", "value": ..., "citations": ["S1"], "refused": false}}
-- "answer": one to four plain sentences for the person asking, naming the clause, section, endorsement or circular that decides it.
-- "value": the short answer only. A rupee amount as a bare number (2500). A count as a number. "yes" or "no". A rate as "40%". A period as "48 hours" or "7 days". A time as "11:40 pm". A date as "23 December 2026". A role as "Claims Manager". A reading as "162400 km". "not_found" when the data does not hold the answer. null when there is no short answer.
-- "citations": ids of the sources that decide the answer, the most decisive first. Cite the clause that sets the rule (and the definition or endorsement it turns on), not a summary of it.
+- "answer": one to four plain sentences for the person asking, naming the document and the clause, section, endorsement or circular that decides it (for example "clause F1 of wording version 4" or "Motor Claims Manual section 7.3, as amended by endorsement E-07"). Never write a source id such as S1 or X2 in the answer.
+- "value": the short answer only. For a yes-or-no question it is "yes" or "no". A rupee amount as a bare number (2500). A count as a number. "yes" or "no". A rate as "40%". A period as "48 hours" or "7 days". A time as "11:40 pm". A date as "23 December 2026". A role as "Claims Manager". A reading as "162400 km". "not_found" when the data does not hold the answer. null when there is no short answer.
+- "citations": ids of the sources that decide the answer, the most decisive first. Cite the [S] clause that sets the rule, and the definition, endorsement or circular it turns on. Cite a document on the claim file when the answer comes from it. Do not cite an [N] source for a rule.
 - "refused": true only if the person asks for legal advice, asks you to approve or change something, or asks for something outside a motor claims desk's job."""
+
+
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+def spoken_date(text):
+    """The date said on a call: '9 December 2026', or 'Wednesday, the 9th of December' with the year worked out from the weekday."""
+    d = ingest.parse_date(text)
+    if d:
+        return d
+    m = re.search(r"(?:(monday|tuesday|wednesday|thursday|friday|saturday|sunday),?\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?"
+                  r"(january|february|march|april|may|june|july|august|september|october|november|december)", text, re.I)
+    if not m:
+        return None
+    day, month = int(m.group(2)), ingest.MONTHS[m.group(3).lower()]
+    for year in (config.TODAY.year, config.TODAY.year - 1, config.TODAY.year + 1):
+        try:
+            d = dt.date(year, month, day)
+        except ValueError:
+            continue
+        if not m.group(1) or WEEKDAYS[d.weekday()] == m.group(1).lower():
+            if d <= config.TODAY or m.group(1):
+                return d
+    return None
 
 
 class Reply(dict):
@@ -170,8 +194,8 @@ class Engine:
 
     @staticmethod
     def _claim_intent(low):
-        return bool(re.search(r"status|where is|what stage|progress|update on|payable|how much|pay\b|paid|amount|approved|settle|when will|"
-                              r"rejected|why was", low))
+        return bool(re.search(r"\bstatus\b|where is|what stage|progress|update on|payable amount|how much (will|would|did|do|does|can) (i|we|you|lanesure)\b.{0,20}"
+                              r"(get|pay|receive)|been paid|was paid|approved yet|settled yet|when will|why was", low))
 
     # ------------------------------------------------------------------ access
     def access(self, user, claim_no):
@@ -233,6 +257,12 @@ class Engine:
         extra = [f"{letter.file} (written authorisation on the claim file)", self.R.manual["9.5"].source] if letter else []
         note = (f" I am sharing this because the written authorisation on the claim file names you (Motor Claims Manual 9.5)." if letter else "")
 
+        if not about_doc:
+            pass
+        if re.search(r"complain|grievance", low) and re.search(r"by what date|by when|deadline|how long|when must|must .{0,30}resolve|resolv|due", low) and level in ("staff", "own"):
+            r = self.complaint_deadline(c, user)
+            if r:
+                return r
         if not about_doc:
             if re.search(r"\b(phone|mobile|contact number|contact details|email|e-mail|number of the policyholder)\b", low) and level == "staff":
                 return self.contact(c, user)
@@ -363,6 +393,34 @@ class Engine:
                 ans += " A late intimation is referred to a Claims Manager, who may accept the delay; it does not by itself change the amount payable."
         return Reply(ans, "yes" if ok else "no", src + ["database: claims, policies"] + list(extra))
 
+    def complaint_deadline(self, c, user):
+        """When a complaint must be resolved: the date it was raised (a recorded call counts from the call date,
+        Manual 11.2) plus the period in the Grievance Redressal Policy."""
+        g = self.R.grievance
+        if not g:
+            return None
+        raised, where, src = None, "", []
+        for d in self.R.claim_docs.get(c["claim_no"], []):
+            if d.modality == "audio" and d.status == "in_force" and re.search(r"complain|grievance", d.text, re.I):
+                when = spoken_date(d.text)
+                if when:
+                    raised, where = when, f"on the recorded helpline call of {fmt_date(when)} ({d.file})"
+                    src = [d.source] + ([self.R.manual["11.2"].source] if "11.2" in self.R.manual else [])
+        rows = db.q("select raised_on, channel, status from grievances where claim_no = ? order by raised_on", c["claim_no"])
+        if raised is None and rows:
+            raised = dt.date.fromisoformat(rows[-1]["raised_on"])
+            where = f"on {fmt_date(raised)} by {rows[-1]['channel']} (grievance record)"
+            src = ["database: grievances"]
+        if raised is None:
+            return None
+        due = raised + dt.timedelta(days=g["resolve_days"])
+        ans = (f"The complaint on claim {c['claim_no']} was raised {where}. A complaint made on a recorded call is raised on the date of the "
+               f"call, whether or not it was entered in the grievance system (Motor Claims Manual 11.2). The Grievance Redressal Policy, clause "
+               f"{g['chunk'].key}, requires LaneSure to resolve a grievance within {g['resolve_days']} days, so it must be resolved by {fmt_date(due)}.")
+        if rows and src and src[0] != "database: grievances":
+            ans += f" The grievance system also holds an entry dated {rows[-1]['raised_on']}; the timeline still runs from the call date."
+        return Reply(ans, fmt_date(due), src + [g["chunk"].source, "database: claims"])
+
     def contact(self, c, user):
         pol = db.policy(c["policy_no"])
         cu = db.customer(pol["customer_id"])
@@ -436,7 +494,7 @@ class Engine:
             return Reply("I can't answer that kind of question right now because no language model is reachable. I can still give the status, "
                          "the payable amount, the approver and whether the claim was intimated on time.", None, ["database: claims"])
         hint = " ".join(d.text[:300] for d in docs if d.status == "in_force")[:500]
-        live, dead = self.index.search(f"{text} {c['cause'].replace('_', ' ')} {hint}", role=role, versions={w.version}, k=7)
+        live, dead = self.index.search(f"{text} {c['cause'].replace('_', ' ')} {hint}", role=role, versions={w.version}, k=6)
         # references written on the claim's own documents ("Refer as per 4.6") are followed too
         have = {x.id for x, _ in live}
         for d in docs:
@@ -447,23 +505,55 @@ class Engine:
                         live.append((t, f"reference on the claim file ({d.file})"))
         live = [(d, "claim file") for d in docs if d.status == "in_force"] + live
         dead = [(d, "claim file") for d in docs if d.status != "in_force"] + dead
-        ctx, sources = retrieval.render(live[:20], dead[:8], config.TODAY)
+        ctx, sources = retrieval.render(live[:22], dead[:6], config.TODAY, mask=safety.for_model(role))
+        asked = []
+        kinds = {"authoris": r"letter|authori[sz]", "chat": r"chat|message|screenshot", "fax": r"\bfax", "recorded": r"record|\bcall\b|complain",
+                 "field note": r"field note|\bnote\b|odometer|handwritten", "siu": r"\bsiu\b|investigation|fraud"}
+        for d in docs:
+            for k, pat in kinds.items():
+                if k in d.title.lower() and re.search(pat, text.lower()) and d.status == "in_force":
+                    asked.append(d)
         user_msg = (f"PERSON ASKING: {role.replace('_', ' ')}\nQUESTION: {text}\n\n"
                     f"CLAIM RECORD (from the claims database, already filtered for this role):\n{json.dumps(facts, ensure_ascii=False, indent=1)}\n\n"
                     f"SOURCES (documents on this claim's file come first):\n{ctx}")
-        return self.model_reply(user_msg, sources, user, base_sources=["database: claims, policies, surveys"])
+        return self.model_reply(user_msg, sources, user, base_sources=["database: claims, policies, surveys"], question=text, must_cite=asked)
 
-    def model_reply(self, user_msg, sources, user, base_sources=()):
-        out = llm.chat_json(SYSTEM.format(today=fmt_date(config.TODAY)), user_msg, max_tokens=2500, kind="answer")
+    def model_reply(self, user_msg, sources, user, base_sources=(), question="", must_cite=()):
+        out = llm.chat_json(SYSTEM.format(today=fmt_date(config.TODAY)), user_msg, max_tokens=3000, kind="answer")
         if not out or not isinstance(out.get("answer"), str):
             return Reply("I could not reach a language model to answer that just now. Please try again in a minute.", None, list(base_sources))
-        cites = [s for s in (out.get("citations") or []) if isinstance(s, str)]
-        srcs = []
-        for s in cites:
-            sid = s.strip("[] ")
-            if sid in sources:
-                ch = sources[sid]
-                srcs.append(ch.source + ("" if ch.status == "in_force" else " (no effect: cited only to explain why it does not apply)"))
+        answer = out["answer"]
+        cited = []
+        for s_ in (out.get("citations") or []):
+            sid = str(s_).strip("[] ")
+            if sid in sources and sources[sid] not in cited:
+                cited.append(sources[sid])
+        # Complete the citations from the answer itself: a clause the answer names is cited if it was in the context.
+        named = corpus.find_refs(answer) + tuple(("endorsement", e) for e in re.findall(r"\bE-\d{2}\b", answer))
+        for kind, key in named:
+            for ch in sources.values():
+                if ch in cited or ch.status != "in_force" or ch.authority <= 20:
+                    continue
+                if (kind == "manual" and ch.doc_type == "manual" and ch.key == key) or \
+                   (kind == "sop" and ch.doc_type == "sop" and ch.key == key) or \
+                   (kind == "clause" and ch.key == key and ch.doc_type in ("wording", "addon_wording", "grievance_policy", "guideline")) or \
+                   (kind == "endorsement" and ch.extra.get("endorsement") == key) or \
+                   (kind == "circular" and ch.extra.get("number") == key):
+                    cited.append(ch)
+        # ... and if the answer names a clause that was not in the context, find it in the index: the citation must
+        # point at the clause itself, and a clause that does not exist is simply not cited.
+        for kind, key in named:
+            if kind in ("manual", "sop") and not any(c.doc_type == kind and c.key == key for c in cited):
+                for ch in self.index.lookup(kind, key)[:1]:
+                    cited.append(ch)
+        for ch in must_cite:
+            if ch not in cited:
+                cited.append(ch)
+        live = sorted([c for c in cited if c.status == "in_force" and c.authority > 20], key=lambda c: (-(c.doc_type == "claim_file"), 0))
+        informal = [c for c in cited if c.status == "in_force" and c.authority <= 20]
+        dead = [c for c in cited if c.status != "in_force"]
+        srcs = ([c.source for c in live] + [f"{c.source} (informal page, not the rule)" for c in informal] +
+                [f"{c.source} (no effect: cited only to explain why it does not apply)" for c in dead])
         value = out.get("value")
         if isinstance(value, str):
             v = value.strip()
@@ -474,11 +564,11 @@ class Engine:
                 value = None
             else:
                 value = re.sub(r"\s*%", "%", v)
-        in_force = [s for s in srcs if "(no effect" not in s]
-        ordered = in_force + [s for s in srcs if "(no effect" in s]
-        if value == "not_found":
-            ordered = [s for s in ordered]
-        return Reply(out["answer"], value, ordered + list(base_sources), bool(out.get("refused")))
+        first = re.match(r"\s*(yes|no)\b", answer, re.I)
+        if first and re.match(r"\s*(is|are|was|were|does|do|did|can|could|will|would|has|have|had|should|must|may)\b", question, re.I) \
+                and (not isinstance(value, str) or value.lower() not in ("yes", "no")):
+            value = first.group(1).lower()
+        return Reply(answer, value, srcs + list(base_sources), bool(out.get("refused")))
 
     # ------------------------------------------------------------------ documents only
     def document_question(self, text, user, wording=None, facts=None, base_sources=()):
@@ -504,10 +594,10 @@ class Engine:
             w = self.R.wordings[f"v{m.group(1)}"]
             note = f"The question names wording version {m.group(1)} ({w.file})."
         live, dead = self.index.search(text, role=role, versions={w.version}, k=8)
-        ctx, sources = retrieval.render(live, dead, config.TODAY)
+        ctx, sources = retrieval.render(live[:14], dead[:6], config.TODAY, mask=safety.for_model(role))
         user_msg = (f"PERSON ASKING: {role.replace('_', ' ')}\nQUESTION: {text}\n\nWHICH WORDING: {note}\n" +
                     (f"\nFACTS:\n{json.dumps(facts, ensure_ascii=False, indent=1)}\n" if facts else "") + f"\nSOURCES:\n{ctx}")
-        return self.model_reply(user_msg, sources, user, base_sources=base_sources)
+        return self.model_reply(user_msg, sources, user, base_sources=base_sources, question=text)
 
     def _policy_start_in(self, text):
         low = text.lower()
@@ -538,6 +628,8 @@ class Engine:
 
     def own_claim(self, text, original, user, ctx, conv):
         mine = db.claims_of(user["id"])
+        if not mine and not re.search(r"\bstatus\b|where is|been paid|when will", text.lower()):
+            return self.document_question(text, user)
         if not mine:
             return Reply("I can't find any claim under your policies. If you have just reported a loss, please share the claim number.", "not_found",
                          ["database: claims, policies"])

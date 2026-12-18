@@ -23,11 +23,13 @@ TODAY = dt.date.fromisoformat(os.environ.get("SCENARIO_DATE", "2026-12-18"))
 
 G = "https://generativelanguage.googleapis.com/v1beta/openai/"
 Q = "https://api.groq.com/openai/v1"
-DEFAULT_CHAIN = (f"{Q}|openai/gpt-oss-120b|GROQ_API_KEY,{G}|gemini-2.5-flash|GEMINI_API_KEY,"
-                 f"{Q}|qwen/qwen3.8-27b|GROQ_API_KEY,{G}|gemini-flash-latest|GEMINI_API_KEY,{Q}|openai/gpt-oss-20b|GROQ_API_KEY,"
+# Order matters: Gemini's free tier first; Groq's 100 requests a day per model are kept as the reserve.
+DEFAULT_CHAIN = (f"{G}|gemini-3-flash-preview|GEMINI_API_KEY,{G}|gemini-2.5-flash|GEMINI_API_KEY,"
+                 f"{Q}|openai/gpt-oss-120b|GROQ_API_KEY,{G}|gemini-3.5-flash-lite|GEMINI_API_KEY,"
+                 f"{G}|gemini-3.1-flash-lite|GEMINI_API_KEY,{Q}|qwen/qwen3.8-27b|GROQ_API_KEY,{Q}|openai/gpt-oss-20b|GROQ_API_KEY,"
                  "https://openrouter.ai/api/v1|google/gemma-4-31b-it:free|OPENROUTER_API_KEY")
-DEFAULT_VISION_CHAIN = (f"{G}|gemini-2.5-flash|GEMINI_API_KEY,{G}|gemini-flash-latest|GEMINI_API_KEY,"
-                        f"{G}|gemini-3.5-flash|GEMINI_API_KEY,{G}|gemini-2.5-flash-lite|GEMINI_API_KEY")
+DEFAULT_VISION_CHAIN = (f"{G}|gemini-2.5-flash|GEMINI_API_KEY,{G}|gemini-3-flash-preview|GEMINI_API_KEY,"
+                        f"{G}|gemini-3.5-flash-lite|GEMINI_API_KEY,{G}|gemini-3.1-flash-lite|GEMINI_API_KEY")
 
 
 def chain(name, default):

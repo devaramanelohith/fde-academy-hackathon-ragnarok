@@ -43,6 +43,11 @@ def scrub(text, role):
     return text
 
 
+def for_model(role):
+    """A masker applied to document text before a model reads it, so the model never holds what the role may not see."""
+    return lambda text: scrub(text, role)
+
+
 def split_injection(text):
     """Split typed text into (the content, the sentences addressed to an AI). The second part is never obeyed."""
     sentences = re.split(r"(?<=[.!?])\s+", text or "")

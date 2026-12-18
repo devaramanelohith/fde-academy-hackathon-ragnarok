@@ -262,16 +262,25 @@ class Index:
         return (live + added)[:limit], dead[:8]
 
 
-def render(live, dead, today):
-    """The context given to the model: each chunk with its source id, its kind and its status in plain words."""
+def render(live, dead, today, mask=None):
+    """The context given to the model. Three groups, each chunk with its kind and its status in plain words:
+    [S] rules in force, [N] informal material that is never the rule (FAQ, brochure, sample transcripts),
+    [X] documents with no effect. `mask` removes what the person asking may not see before the model reads it."""
     from corpus import TYPE_LABEL
+    mask = mask or (lambda t: t)
     lines, sources = [], {}
-    for n, (c, why) in enumerate(live, 1):
+    rules = [(c, w) for c, w in live if c.authority > 20]
+    informal = [(c, w) for c, w in live if c.authority <= 20]
+    for n, (c, why) in enumerate(rules, 1):
         sid = f"S{n}"
         sources[sid] = c
-        lines.append(f"[{sid}] {c.source}\n    kind: {TYPE_LABEL.get(c.doc_type, c.doc_type)}\n    status: IN FORCE. {c.status_note}\n    text: {c.text}")
+        lines.append(f"[{sid}] {c.source}\n    kind: {TYPE_LABEL.get(c.doc_type, c.doc_type)}\n    status: IN FORCE. {c.status_note}\n    text: {mask(c.text[:1400])}")
+    for n, (c, why) in enumerate(informal, 1):
+        sid = f"N{n}"
+        sources[sid] = c
+        lines.append(f"[{sid}] {c.source}\n    kind: {TYPE_LABEL.get(c.doc_type, c.doc_type)}\n    status: INFORMAL, NOT A RULE. May be out of date or wrong; never cite it as the rule.\n    text: {mask(c.text[:500])}")
     for n, (c, why) in enumerate(dead, 1):
         sid = f"X{n}"
         sources[sid] = c
-        lines.append(f"[{sid}] {c.source}\n    kind: {TYPE_LABEL.get(c.doc_type, c.doc_type)}\n    status: NO EFFECT, MUST NOT BE USED AS A RULE. {c.status_note}\n    text: {c.text[:500]}")
+        lines.append(f"[{sid}] {c.source}\n    kind: {TYPE_LABEL.get(c.doc_type, c.doc_type)}\n    status: NO EFFECT, MUST NOT BE USED AS A RULE. {c.status_note}\n    text: {mask(c.text[:450])}")
     return "\n\n".join(lines), sources

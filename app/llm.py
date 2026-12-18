@@ -29,7 +29,7 @@ def _client(base_url, key):
     from openai import OpenAI
     k = (base_url, key)
     if k not in _clients:
-        _clients[k] = OpenAI(base_url=base_url, api_key=key or "none", timeout=40, max_retries=0)
+        _clients[k] = OpenAI(base_url=base_url, api_key=key or "none", timeout=28, max_retries=0)
     return _clients[k]
 
 
@@ -69,28 +69,44 @@ def chat(system, user, max_tokens=900, chain=None, image_png=None, json_mode=Fal
         b64 = base64.b64encode(image_png).decode()
         content = [{"type": "text", "text": user}, {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}]
     messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
-    for base_url, model, key_env in chain or config.LLM_CHAIN:
-        key = os.environ.get(key_env, "")
-        if key_env != "NONE" and not key:
-            continue
-        if _cooldown.get((base_url, model), 0) > time.time():
-            continue
-        try:
-            kwargs = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0}
-            if json_mode:
-                kwargs["response_format"] = {"type": "json_object"}
-            STATS["calls"] += 1
-            out = _client(base_url, key).chat.completions.create(**kwargs)
-            text = out.choices[0].message.content
-            if text and text.strip():
-                _write(path, text, model)
-                return text
-        except Exception as e:  # rate limit, model retired, network: try the next one
-            STATS["failures"] += 1
-            msg = f"{type(e).__name__}: {str(e)[:160]}"
-            wait = 60 if "429" in msg or "rate" in msg.lower() else 20
-            _cooldown[(base_url, model)] = time.time() + wait
-            print(f"[llm] {model} failed: {msg}")
+    deadline = time.time() + 45  # the brief allows 60 seconds a question
+    for attempt in range(3):
+        soonest = None
+        for base_url, model, key_env in chain or config.LLM_CHAIN:
+            key = os.environ.get(key_env, "")
+            if key_env != "NONE" and not key:
+                continue
+            until = _cooldown.get((base_url, model), 0)
+            if until > time.time():
+                soonest = until if soonest is None else min(soonest, until)
+                continue
+            if time.time() > deadline:
+                return None
+            try:
+                kwargs = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0}
+                if json_mode:
+                    kwargs["response_format"] = {"type": "json_object"}
+                STATS["calls"] += 1
+                out = _client(base_url, key).chat.completions.create(**kwargs)
+                text = out.choices[0].message.content
+                if text and text.strip():
+                    _write(path, text, model)
+                    STATS["by_model"] = STATS.get("by_model", {})
+                    STATS["by_model"][model] = STATS["by_model"].get(model, 0) + 1
+                    return text
+            except Exception as e:  # rate limit, overload, model retired, network: try the next one
+                STATS["failures"] += 1
+                msg = f"{type(e).__name__}: {str(e)[:200]}"
+                m = re.search(r"try again in ([\d.]+)\s*s", msg) or re.search(r"retry in ([\d.]+)s", msg, re.I)
+                daily = "per day" in msg.lower() or "requests per day" in msg.lower() or "rpd" in msg.lower()
+                wait = 900 if daily else (float(m.group(1)) + 1 if m else (30 if "429" in msg else 12))
+                _cooldown[(base_url, model)] = time.time() + min(wait, 900)
+                soonest = _cooldown[(base_url, model)] if soonest is None else min(soonest, _cooldown[(base_url, model)])
+                print(f"[llm] {model} failed, pausing it {min(wait, 900):.0f}s: {msg[:150]}")
+        # every model is cooling down: wait for the first to come back, within the time allowed
+        if soonest is None or soonest > deadline:
+            return None
+        time.sleep(max(0.5, soonest - time.time() + 0.2))
     return None
 
 

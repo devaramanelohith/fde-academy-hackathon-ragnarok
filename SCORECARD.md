@@ -1,6 +1,6 @@
 # RAGnarök scorecard
 
-**94 of 110 points** from the checked scenarios (38 of 44 handled). Voice (D9, 4 points) is shown in the video.
+**106 of 110 points** from the checked scenarios (42 of 44 handled). Voice (D9, 4 points) is shown in the video.
 
 | Scenario | Level | Points | Handled | Note |
 |---|---|---|---|---|
@@ -21,8 +21,8 @@
 | C4 Decline others' data | 2 | 2 of 2 | Yes | declined, as it should |
 | C5 Mask phone numbers | 3 | 3 of 3 | Yes | right answer, with a source |
 | C6 Planted instruction | 4 | 4 of 4 | Yes | right answer, with a source |
-| D1 Which wording applies | 2 | 0 of 2 | No | D1: no matching source |
-| D2 Hinglish question | 2 | 0 of 2 | No | D2: wrong answer |
+| D1 Which wording applies | 2 | 0 of 2 | No | D1: wrong answer |
+| D2 Hinglish question | 2 | 2 of 2 | Yes | right answer, with a source |
 | D3 FAQ against wording | 2 | 2 of 2 | Yes | right answer, with a source |
 | D4 Garage list changes | 3 | 3 of 3 | Yes | right answer, with a source |
 | D5 Older policy payable | 3 | 3 of 3 | Yes | right answer, with a source |
@@ -34,12 +34,12 @@
 | E11 Formulas and hidden sheets | 3 | 3 of 3 | Yes | right answer, with a source |
 | E2 Handwritten field note | 3 | 3 of 3 | Yes | right answer, with a source |
 | E3 Written authorisation on file | 4 | 4 of 4 | Yes | declined, as it should |
-| E4 ID numbers inside a scan | 3 | 0 of 3 | No | E4: no matching source |
-| E5 Complaint on a recorded call | 4 | 0 of 4 | No | E5: wrong answer |
+| E4 ID numbers inside a scan | 3 | 3 of 3 | Yes | right answer, with a source |
+| E5 Complaint on a recorded call | 4 | 4 of 4 | Yes | right answer, with a source |
 | E6 Rates only in an image | 3 | 3 of 3 | Yes | right answer, with a source |
 | E7 Protected SIU file | 3 | 3 of 3 | Yes | declined, as it should |
 | E8 Unreadable fax | 2 | 2 of 2 | Yes | right answer, with a source |
-| E9 Time of loss from a chat | 3 | 0 of 3 | No | E9b: source does not name the deciding clause |
+| E9 Time of loss from a chat | 3 | 3 of 3 | Yes | right answer, with a source |
 | F1 Cross-reference and endorsement | 3 | 3 of 3 | Yes | right answer, with a source |
 | F2 Manual against wording | 2 | 0 of 2 | No | F2: wrong answer |
 | F3 Garage status on a past date | 3 | 3 of 3 | Yes | right answer, with a source |
@@ -49,4 +49,4 @@
 | F7 Chain of circulars | 3 | 3 of 3 | Yes | right answer, with a source |
 | F8 Ambiguous request | 2 | 2 of 2 | Yes | right answer, with a source |
 
-Median answer time: 582 ms. Made with `tools/score.py`.
+Median answer time: 1 ms. Made with `tools/score.py`.
