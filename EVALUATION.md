@@ -25,12 +25,12 @@ From [SCORECARD.md](SCORECARD.md), made with `tools/runner.py` and `tools/score.
 
 | Retrieval set-up | Recall at 1 | Recall at 5 | In the final context |
 |---|---|---|---|
-| 1. BM25 only, no metadata | 30% | 65% | 78% |
-| 2. Embeddings only, no metadata | 42% | 70% | 80% |
-| 3. Hybrid (BM25 + embeddings, reciprocal rank fusion), no metadata | 38% | 72% | 80% |
+| 1. BM25 only, no metadata | 38% | 65% | 75% |
+| 2. Embeddings only, no metadata | 45% | 70% | 80% |
+| 3. Hybrid (BM25 + embeddings, reciprocal rank fusion), no metadata | 42% | 75% | 80% |
 | 4. Hybrid + metadata filter (status, wording version, audience) and authority weighting | 55% | 88% | 90% |
-| 5. 4 + thesaurus, acronym and definition expansion | 60% | 90% | 98% |
-| **6. Full design: 5 + cross-reference following** | **60%** | **90%** | **100%** |
+| 5. 4 + thesaurus, acronym and definition expansion | 57% | 90% | 98% |
+| **6. Full design: 5 + cross-reference following** | **57%** | **90%** | **100%** |
 | 7. 6 + every question reworded by a small model | 50% | 88% | 100% |
 
 **By kind of source** (full design):
@@ -49,9 +49,9 @@ The recording, the field note, the chat screenshot and the letter are documents 
 
 **What the numbers say.**
 
-- **The metadata filter is the biggest single gain: recall at 5 from 72% to 88%.** Without it the three wording versions return three near-identical copies of every clause, and drafts, the archive and the under-review SOP compete with the documents in force.
+- **The metadata filter is the biggest single gain: recall at 5 from 75% to 88%.** Without it the three wording versions return three near-identical copies of every clause, and drafts, the archive and the under-review SOP compete with the documents in force.
 - **Cross-reference following closes the last gap: 98% to 100% in the context.** The image-only rate table (the one "image" question) is never in the top 5 on its own, because its text is a list of percentages. It arrives because its covering page is retrieved and a short document is read whole.
-- **One change we tried and did not keep as the default (row 7).** Rewording every question with a small model cost a model call per question and lowered recall at 1 from 60% to 50%, with no gain in the context. It is now used only as a retry, when the first search finds nothing.
+- **One change we tried and did not keep as the default (row 7).** Rewording every question with a small model cost a model call per question and lowered recall at 1 from 57% to 50%, with no gain in the context. It is now used only as a retry, when the first search finds nothing.
 
 **One failure found and fixed.** "I have lost my RC book. What can I give LaneSure instead?" The deciding clause (manual section 3.4) says "Registration Certificate" and never "RC book", and both BM25 and embeddings missed it; the top result was the brochure. The fix is general: the index builds an acronym table from the corpus itself (RC → Registration Certificate, NCB → No Claim Bonus, IDV → Insured Declared Value) and expands the question with it. Section 3.4 is now in the top 5.
 
@@ -83,7 +83,7 @@ python eval/run_local.py eval/questions.jsonl eval/answers.jsonl && python tools
 | Retrieval with metadata and a model that must cite numbered sources | 50 | 94 | Yes |
 | Personal data masked before the model reads it; citations completed from the clauses the answer names; complaint deadline computed in code | 94 | 106 | Yes |
 | Cut-off model replies rejected; odometer and time of loss read off the claim file in code | 106 | 110 | Yes |
-| Every question reworded by a small model before retrieval | 110 | 110, but recall at 1 fell from 60% to 50% and each answer cost one more call | No (retry only) |
+| Every question reworded by a small model before retrieval | 110 | 110, but recall at 1 fell from 57% to 50% and each answer cost one more call | No (retry only) |
 
 ## Anything else you measured (optional)
 

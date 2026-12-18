@@ -1,0 +1,1 @@
+{"text": "{\n  \"answer\": \"A depreciation rate of 40% applies to a plastic bumper replaced under a policy starting today, in accordance with Schedule A of policy wording version 5.\",\n  \"value\": \"40%\",\n  \"yes_no\": null,\n  \"citations\": [\n    \"S3\",\n    \"S4\"\n  ],\n  \"refused\": false\n}", "model": "gemini-2.5-flash"}

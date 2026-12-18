@@ -100,7 +100,7 @@ python eval/run_local.py eval/questions.jsonl eval/answers.jsonl && python tools
 |---|---|
 | RAGnarök scenarios, from [SCORECARD.md](SCORECARD.md), run against the live URL | 110 of 110 checked, plus voice |
 | Our own 54 questions in `eval/` (other claims, other wording) | 54 of 54 (48 on the first run) |
-| Retrieval, 40 questions with a known deciding clause | deciding clause in the model's context: 82% with plain search → 100% with the full design |
+| Retrieval, 40 questions with a known deciding clause | deciding clause in the model's context: 80% with plain hybrid search → 100% with the full design |
 
 The details are in [EVALUATION.md](EVALUATION.md), the product brief in [PRD.md](PRD.md) and the key decisions in [DECISIONS.md](DECISIONS.md).
 

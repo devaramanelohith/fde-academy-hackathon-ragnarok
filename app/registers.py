@@ -143,7 +143,9 @@ class Registers:
             end = order[i + 1].effective_from - dt.timedelta(days=1) if i + 1 < len(order) and order[i + 1].effective_from else None
             w.effective_to = end
             scope = (f"Governs policies that started from {fmt_date(w.effective_from)}" +
-                     (f" to {fmt_date(end)}" if end else " onwards") + " (the policy start date picks the wording, clause A2).")
+                     (f" to {fmt_date(end)}" if end else " onwards") +
+                     ". Clause A1 of a wording says which policies it applies to, by their start date; clause A2 of the next "
+                     "version keeps an earlier policy on its own wording until it expires.")
             for c in w.clauses.values():
                 c.effective_to = end
                 c.status_note = scope
@@ -165,7 +167,7 @@ class Registers:
                                      "Policies that start earlier keep Schedule A of the wording that governs them.")
 
     def wording_for(self, start_date):
-        """The wording that governs a policy, picked by its start date (clause A2)."""
+        """The wording that governs a policy, picked by its start date (clause A1; see governing_basis)."""
         if isinstance(start_date, str):
             start_date = dt.date.fromisoformat(start_date[:10])
         best = None

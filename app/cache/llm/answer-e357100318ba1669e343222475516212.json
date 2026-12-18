@@ -1,1 +1,0 @@
-{"text": "{\n \"answer\": \"The insured declared value on claim CL-26-0001378 is 1,200,000, as stated in clause B1 of policy wording version 3.\",\n \"value\": 1200000,\n \"yes_no\": null,\n \"citations\": [\n  \"S1\"\n ],\n \"refused\": false\n}", "model": "gemini-2.5-flash"}

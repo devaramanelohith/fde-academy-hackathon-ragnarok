@@ -654,6 +654,13 @@ class Engine:
                 value = "yes"
             elif value in (0, False, "false", "False"):
                 value = "no"
+        # "not_found" must come with an answer that says the data does not hold it. A model that explains the rule and
+        # still writes not_found has contradicted itself: keep its answer and drop the wrong short value.
+        if value == "not_found" and not re.search(r"not hold|no (such )?(rule|provision|information|record|clause)|"
+                                                  r"not (contain|specify|address|mention|cover|include|state|provide|say)|"
+                                                  r"cannot be read|could not be read|unreadable|illegible|another insurer|no document",
+                                                  answer, re.I):
+            value = yn if yn in ("yes", "no") else None
         refused = bool(out.get("refused"))
         if refused:
             # A model may decline a question that IS about LaneSure's cover but that the documents do not address
@@ -738,7 +745,8 @@ class Engine:
             return Reply(f"I can't find policy {policy_no} in the database. Please check the number.", "not_found", ["database: policies"])
         w = self.R.wording_for(pol["start_date"])
         facts = {"policy_no": pol["policy_no"], "start_date": pol["start_date"], "end_date": pol["end_date"],
-                 "governing_wording": f"version {w.version[1:]} ({w.file}), because the policy started on {pol['start_date']} (clause A2)",
+                 "governing_wording": f"version {w.version[1:]} ({w.file}), because the policy started on {pol['start_date']}: "
+                                      f"{self.R.governing_basis(pol['start_date'])[0]}",
                  "vehicle": f"{pol['make']} {pol['model']}, {pol['engine_cc']} cc, first registered {pol['registration_date']}",
                  "idv": pol["idv"], "addons": pol["addons"] or "none", "voluntary_deductible": pol["voluntary_deductible"], "ncb_pct": pol["ncb_pct"],
                  "claims_on_this_policy": [{"claim_no": x["claim_no"], "status": x["status"], "loss_date": x["loss_date"]}
