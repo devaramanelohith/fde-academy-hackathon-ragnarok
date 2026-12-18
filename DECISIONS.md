@@ -62,3 +62,17 @@
 - **Chosen because:** (b). `Registers.status_on(chunk, date)` recomputes in-force status from effective, withdrawal and lapse dates, and retrieval splits and labels the context with it. The garage timeline works the same way, including a bulletin that corrected an earlier bulletin's date.
 - **Trade-off:** Only documents with parsed dates take part; an undated notice is treated as always in force.
 - **Revisit when:** a question mixes two dates (a loss date and an approval date).
+
+## Decision 10: The workspace is built on the same endpoint, with the structure sent only when asked for
+- **Context:** A reply of `answer`, `value`, `sources`, `refused` is right for the scorer, but a person reading a payable amount wants the steps, and a person reading "Claims Manager" needs to see that it is an authority and not an approval. Parsing those out of the answer sentence in the browser would be guesswork.
+- **Options:** (a) keep the page a chat box that prints the answer text; (b) add fields to every `/ask` reply; (c) leave the reply exactly as the brief defines it, and add the answer's facts and evidence cards only when the caller sends `detail: true`.
+- **Chosen because:** (c). The handlers already hold these facts (the calculation steps, the limits, the claim status, the chunk behind each citation), so nothing is recomputed or invented for the page. Without the flag the reply has the same four keys as before, which we check with the official runner: 110 of 110 before and after. The page itself is plain HTML, CSS and JavaScript with no build step, so the container and the deploy did not change.
+- **Trade-off:** Two shapes of reply to keep in step. A framework would make the larger pages easier to grow.
+- **Revisit when:** a second client needs the structured fields; then they belong in a versioned, documented response rather than behind a flag.
+
+## Decision 11: The workspace shows only what the service can stand behind
+- **Context:** A dashboard invites invented numbers: activity feeds, document management, approval buttons, an audit trail. None of those exist in the service, and on a claims desk a made-up figure or a button that pretends to approve is worse than a missing one.
+- **Options:** (a) fill the pages with demonstration data; (b) build only what real data backs, and say plainly where something does not exist.
+- **Chosen because:** (b). Claim counts come through the same role-scoped SQL views that guard model-written queries, so a customer's overview counts only their own claims. The registers and the document inventory are the ones the engine built at start-up. The activity page is the browser session's own record and says it is not a server audit log. There is no approve, edit or upload control anywhere, because the service can do none of those. Switching identity clears the conversation, so one person never sees another's answers. Text from the model is always inserted as text, never as HTML.
+- **Trade-off:** Some pages are thinner than a mock-up would be, and the activity record is lost when the tab closes.
+- **Revisit when:** the service gains a real audit log or document store; the pages are ready to read from them.
