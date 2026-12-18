@@ -287,6 +287,9 @@ class Registers:
             m = re.search(r"lapseson(\d{1,2}[a-z]+\d{4})", sq)
             if m:
                 rec["lapses_on"] = parse_date(m.group(1))
+            m = re.search(r"witheffectfrom(\d{1,2}[a-z]+\d{4})", sq)
+            rec["effective"] = parse_date(m.group(1)) if m else date
+            rec["doc_status"] = cs[0].status
             self.circulars[number or file] = rec
         # Withdrawals: a later circular that withdraws an earlier one (Manual 2.3).
         for key, rec in self.circulars.items():
@@ -396,6 +399,39 @@ class Registers:
                     return r
         return None
 
+    def status_on(self, c, on=None):
+        """(status, note) of a chunk on a date. Today's status is stored on the chunk; for an earlier date the
+        circular chain and the endorsement register are replayed: what was withdrawn later was still in force then."""
+        if on is None or on >= config.TODAY:
+            return c.status, c.status_note
+        day = fmt_date(on)
+        if c.doc_type == "circular":
+            rec = self.circulars.get(c.extra.get("number") or c.file)
+            if rec and rec.get("doc_status", "in_force") == "in_force":
+                eff = rec.get("effective") or rec["date"]
+                if eff and on < eff:
+                    return "no_effect", f"Not yet in force on {day}: it took effect on {fmt_date(eff)}."
+                if rec["withdrawn_on"] and on >= rec["withdrawn_on"]:
+                    return "no_effect", f"Already withdrawn on {day} (withdrawn from {fmt_date(rec['withdrawn_on'])})."
+                if rec["lapses_on"] and on > rec["lapses_on"]:
+                    return "no_effect", f"Already lapsed on {day} (lapsed on {fmt_date(rec['lapses_on'])})."
+                tail = f" It was withdrawn later, from {fmt_date(rec['withdrawn_on'])}." if rec["withdrawn_on"] else ""
+                return "in_force", f"In force on {day} (in effect from {fmt_date(eff)}).{tail}"
+        if c.extra.get("endorsement"):
+            eff = c.effective_from
+            txt = c.extra.get("status_text", "").lower()
+            gone = parse_date(c.extra.get("status_text", "")) if "withdrawn" in txt else None
+            if "proposed" in txt or ("approved" not in txt and "withdrawn" not in txt):
+                return "no_effect", c.status_note
+            if eff and on < eff:
+                return "no_effect", f"Not yet in force on {day}: effective from {fmt_date(eff)}."
+            if gone and on >= gone:
+                return "no_effect", f"Already withdrawn on {day} (withdrawn on {fmt_date(gone)})."
+            return "in_force", f"In force on {day} (effective from {fmt_date(eff)})." + (f" Withdrawn later, on {fmt_date(gone)}." if gone else "")
+        if c.doc_type in ("bulletin",) and c.extra.get("date") and c.extra["date"] > on + dt.timedelta(days=7):
+            return "no_effect", f"Issued after {day}."
+        return c.status, c.status_note
+
     # ------------------------------------------------------------ garages
     def _garages(self):
         for info in self.infos:
@@ -443,6 +479,7 @@ class Registers:
             if len(corr["dates"]) >= 2:
                 for e in events:
                     if not e.get("correction") and e["garage"] == corr["garage"] and e["date"] == corr["dates"][1]:
+                        e["first_said"] = e["date"]
                         e["date"], e["corrected_by"] = corr["dates"][0], corr["chunk"]
         self.garage_events = sorted([e for e in events if not e.get("correction")], key=lambda e: e["date"])
 
@@ -453,9 +490,16 @@ class Registers:
         evs = [e for e in self.garage_events if e["garage"] == gid]
         before = [e for e in evs if e["date"] <= on]
         chunks = []
+        fixed = [e for e in evs if e.get("corrected_by") and min(e["first_said"], e["date"]) <= on < max(e["first_said"], e["date"])]
         if before:
             e = before[-1]
             chunks = [e["chunk"]] + ([e["corrected_by"]] if e.get("corrected_by") else [])
+            if fixed:  # a bulletin gave a different date for the next change and was corrected: the corrected date is followed
+                f = fixed[0]
+                chunks += [f["corrected_by"], f["chunk"]]
+                return {"cashless": e["cashless"], "event": e, "base": base, "chunks": chunks,
+                        "why": f"{e['text']} A later bulletin first gave {fmt_date(f['first_said'])} for its return and was corrected to "
+                               f"{fmt_date(f['date'])} ({f['corrected_by'].file}); the corrected date is followed"}
             if self.garage_chunk and base:
                 chunks.append(self.garage_chunk)
             return {"cashless": e["cashless"], "event": e, "base": base, "chunks": chunks,

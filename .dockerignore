@@ -5,3 +5,5 @@ venv
 .venv
 screenshots
 hackathon
+answers.jsonl
+eval/answers.jsonl

@@ -34,3 +34,31 @@
 - **Chosen because:** (b). The chunk's locator is the citation, so a citation can never point at the wrong clause. A footnote is attached to the clause that carries its mark, and each endorsement row links to the section it amends, so retrieval can follow "see Annexure C" to the rule in force.
 - **Trade-off:** A parser per document layout.
 - **Revisit when:** a long unstructured document arrives; it falls back to paragraph windows.
+
+## Decision 6: Personal data is masked before a model reads it, not only after
+- **Context:** A model shown a full Aadhaar or phone number can repeat it, however the prompt is worded. In an early run a small fallback model "masked" a mobile number itself and got the last four digits wrong.
+- **Options:** (a) give the model the raw record and scrub its reply; (b) scrub the documents for the asker's role before they enter the prompt, and scrub the reply as well.
+- **Chosen because:** (b). The model can only quote what it was given, so a leak needs two independent failures. Role scoping is also applied in SQL through per-role views (`app/db.py`), so a query a model writes cannot reach another customer's rows.
+- **Trade-off:** A Claims Manager's full-detail answers go through a separate code path (`contact`), since the model path never holds full numbers for other roles.
+- **Revisit when:** a role needs a field the scrub removes; the mask is per role, in one function.
+
+## Decision 7: A strong model answers, even if it means waiting; small models are the last resort
+- **Context:** Free tiers are rate-limited per minute. With a plain fallback chain, a burst of questions dropped to the smallest model, and our score moved between 106 and 110 from run to run with no code change. The misses were reasoning slips (a night-time loss assessed on photos, a yes-or-no value left as "in full").
+- **Options:** (a) first model that answers; (b) wait up to 30 seconds for one of the three strongest models before using the rest of the chain; (c) pay for a model.
+- **Chosen because:** (b), within the brief's 60 seconds a question and its free-tier rule. Answers are also cached by the hash of the full prompt, so a repeated question costs nothing, and a cut-off reply is rejected rather than cached.
+- **Trade-off:** In a burst an answer can take 20 to 40 seconds instead of 3.
+- **Revisit when:** a paid tier is allowed; then the wait disappears.
+
+## Decision 8: Facts a rule turns on are read in code where a number or a time decides the answer
+- **Context:** "Does this claim need a physical survey?" depends on a chain: the chat screenshot gives 11:40 pm, definition 1.16 makes that a night-time loss, section 4.7 then requires a physical survey whatever the estimate. Small models broke the chain at the first link.
+- **Options:** (a) leave the whole chain to the model; (b) one rule per scenario; (c) read the deciding fact in code (the corrected odometer figure, the time of loss, the days from loss to intimation, the payable amount) and hand it to the model with the clauses it bears on.
+- **Chosen because:** (c). The model still decides and cites, but it starts from facts that are already right. The thresholds themselves (1,50,000 km, 11 PM to 5 AM) are parsed from the manual, not typed in.
+- **Trade-off:** A new kind of deciding fact needs a few lines of extraction.
+- **Revisit when:** our own test set shows a chain the model keeps breaking.
+
+## Decision 9: A question about an earlier date is answered from what was in force then
+- **Context:** "On 1 October 2026, up to what estimate could a collision claim be assessed on photographs?" The answer is ₹75,000, from a circular that was withdrawn on 20 October. With statuses fixed as of today, that circular sat in the "no effect" list and the model answered ₹50,000.
+- **Options:** (a) explain the dates in the prompt and hope; (b) replay the circular chain and the endorsement register as of the date in the question.
+- **Chosen because:** (b). `Registers.status_on(chunk, date)` recomputes in-force status from effective, withdrawal and lapse dates, and retrieval splits and labels the context with it. The garage timeline works the same way, including a bulletin that corrected an earlier bulletin's date.
+- **Trade-off:** Only documents with parsed dates take part; an undated notice is treated as always in force.
+- **Revisit when:** a question mixes two dates (a loss date and an approval date).

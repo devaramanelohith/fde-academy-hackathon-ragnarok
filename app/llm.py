@@ -69,17 +69,16 @@ def chat(system, user, max_tokens=900, chain=None, image_png=None, json_mode=Fal
         b64 = base64.b64encode(image_png).decode()
         content = [{"type": "text", "text": user}, {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}]
     messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
-    deadline = time.time() + 45  # the brief allows 60 seconds a question
+    deadline = time.time() + 48  # the brief allows 60 seconds a question
     models = list(chain or config.LLM_CHAIN)
-    strong = models[:3] if chain is None else models
-    # Prefer a strong model: if every strong model is only briefly rate-limited, wait for one rather than drop to a small model.
-    usable = [m for m in strong if m[2] == "NONE" or os.environ.get(m[2])]
-    waits = [_cooldown.get((m[0], m[1]), 0) - time.time() for m in usable]
-    if chain is None and usable and all(w > 0 for w in waits) and min(waits) <= 20:
-        time.sleep(min(waits) + 0.3)
-    for attempt in range(3):
+    # Answers come from a strong model whenever one can be had within the time allowed: if the strong models are only
+    # rate-limited for a few seconds, wait for one instead of dropping to a small model that reasons less carefully.
+    strong = [m for m in models[:config.STRONG_MODELS] if m[2] == "NONE" or os.environ.get(m[2])] if chain is None else []
+    patience = time.time() + (30 if strong else 0)
+    for attempt in range(8):
         soonest = None
-        for base_url, model, key_env in models:
+        tier = strong if (strong and time.time() < patience) else models
+        for base_url, model, key_env in tier:
             key = os.environ.get(key_env, "")
             if key_env != "NONE" and not key:
                 continue
@@ -123,7 +122,13 @@ def chat(system, user, max_tokens=900, chain=None, image_png=None, json_mode=Fal
                 _cooldown[(base_url, model)] = time.time() + min(wait, 900)
                 soonest = _cooldown[(base_url, model)] if soonest is None else min(soonest, _cooldown[(base_url, model)])
                 print(f"[llm] {model} failed, pausing it {min(wait, 900):.0f}s: {msg[:150]}")
-        # every model is cooling down: wait for the first to come back, within the time allowed
+        # every model tried is cooling down: wait for the first to come back, within the time allowed
+        if tier is strong:
+            if soonest is not None and soonest <= patience:
+                time.sleep(max(0.5, soonest - time.time() + 0.2))
+            else:
+                patience = 0  # no strong model will be back in time: use the rest of the chain
+            continue
         if soonest is None or soonest > deadline:
             return None
         time.sleep(max(0.5, soonest - time.time() + 0.2))

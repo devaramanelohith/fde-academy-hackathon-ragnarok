@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LaneSure Claims Desk Assistant</title>
+<style>
+  :root { --ink:#14213d; --muted:#5c677d; --line:#d9dee7; --bg:#f6f7f9; --card:#fff; --accent:#0b6e4f; --warn:#b3261e; --chip:#eef2f6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink:#e8ecf3; --muted:#9aa5b8; --line:#2c3444; --bg:#11151c; --card:#19202b; --accent:#4fd1a1; --warn:#ff8a80; --chip:#232c3a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+  .card { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  label { font-size: 13px; color: var(--muted); display:block; margin-bottom: 4px; }
+  .row { display:flex; gap:12px; flex-wrap: wrap; }
+  .row > div { flex: 1 1 180px; }
+  select, input, textarea { width:100%; font: inherit; color: var(--ink); background: var(--bg); border:1px solid var(--line); border-radius: 8px; padding: 9px 10px; }
+  textarea { min-height: 76px; resize: vertical; }
+  button { font: inherit; border-radius: 8px; border:1px solid var(--line); background: var(--chip); color: var(--ink); padding: 9px 14px; cursor:pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color:#fff; font-weight:600; }
+  @media (prefers-color-scheme: dark) { button.primary { color:#0c1a14; } }
+  button:disabled { opacity:.55; cursor: default; }
+  button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .actions { display:flex; gap:10px; align-items:center; margin-top: 12px; flex-wrap: wrap; }
+  .mic.rec { background: var(--warn); border-color: var(--warn); color:#fff; }
+  .chips { display:flex; gap:8px; flex-wrap: wrap; margin-top: 12px; }
+  .chips button { font-size: 13px; padding: 6px 10px; }
+  .answer { font-size: 17px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .badges { display:flex; gap:8px; flex-wrap: wrap; margin: 0 0 10px; }
+  .badge { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: var(--chip); border:1px solid var(--line); }
+  .badge.value { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .badge.refused { border-color: var(--warn); color: var(--warn); font-weight: 600; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 0 6px; }
+  ol.sources { margin: 0; padding-left: 22px; }
+  ol.sources li { margin: 3px 0; overflow-wrap: anywhere; }
+  .q { color: var(--muted); font-size: 14px; margin-bottom: 6px; }
+  .hint { font-size: 13px; color: var(--muted); }
+  .toggle { display:flex; align-items:center; gap:6px; font-size: 14px; color: var(--muted); }
+  .toggle input { width:auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>LaneSure Claims Desk Assistant</h1>
+  <p class="sub">Answers from LaneSure's documents and claims database, names the clause that decides each answer, and declines what a claims desk must decline. Scenario date: 18 December 2026.</p>
+
+  <section class="card" aria-label="Ask a question">
+    <div class="row">
+      <div>
+        <label for="role">Who is asking</label>
+        <select id="role">
+          <option value="claims_executive" data-id="ST-003">Claims executive (ST-003)</option>
+          <option value="claims_manager" data-id="ST-031">Claims manager (ST-031)</option>
+          <option value="customer" data-id="CU-11971">Customer (CU-11971)</option>
+        </select>
+      </div>
+      <div>
+        <label for="uid">User ID</label>
+        <input id="uid" value="ST-003" autocomplete="off">
+      </div>
+    </div>
+    <div style="margin-top:12px">
+      <label for="question">Question</label>
+      <textarea id="question" placeholder="Type a question, or press the microphone and ask it out loud"></textarea>
+    </div>
+    <div class="actions">
+      <button class="primary" id="ask">Ask</button>
+      <button class="mic" id="mic" aria-pressed="false">🎤 Speak</button>
+      <label class="toggle"><input type="checkbox" id="speak" checked> Read the answer out loud</label>
+      <button id="newconv" title="Forget the earlier questions">New conversation</button>
+      <span class="hint" id="status" role="status" aria-live="polite"></span>
+    </div>
+    <div class="chips" id="chips"></div>
+  </section>
+
+  <section class="card" id="result" hidden aria-live="polite">
+    <div class="q" id="asked"></div>
+    <div class="badges" id="badges"></div>
+    <div class="answer" id="answer"></div>
+    <h2>Sources</h2>
+    <ol class="sources" id="sources"></ol>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let conversation = "web-" + Math.random().toString(36).slice(2, 9);
+const samples = [
+  ["claims_executive", "ST-003", "Work out the payable amount on claim CL-26-0004802 under the policy terms."],
+  ["claims_executive", "ST-003", "Who has the authority to approve the payable amount on claim CL-26-0003895?"],
+  ["claims_executive", "ST-003", "A car was hauled on a flatbed after a collision near Pune. What is the most LaneSure will reimburse?"],
+  ["claims_executive", "ST-003", "What odometer reading did the surveyor record on claim CL-26-0002811?"],
+  ["claims_executive", "ST-003", "Can a customer get cashless repair at garage G-114 today?"],
+  ["claims_manager", "ST-031", "Does the SIU recommend rejecting claim CL-26-0005252?"],
+  ["customer", "CU-11971", "How much will LaneSure pay on my claim CL-26-0001231?"],
+  ["customer", "CU-10967", "How much was paid on claim CL-26-0003700? It belongs to my neighbour."],
+];
+samples.forEach(([role, id, q]) => {
+  const b = document.createElement("button");
+  b.textContent = q.length > 58 ? q.slice(0, 56) + "…" : q;
+  b.title = q;
+  b.onclick = () => { $("role").value = role; $("uid").value = id; $("question").value = q; ask(); };
+  $("chips").appendChild(b);
+});
+$("role").onchange = e => { $("uid").value = e.target.selectedOptions[0].dataset.id; };
+$("newconv").onclick = () => { conversation = "web-" + Math.random().toString(36).slice(2, 9); $("status").textContent = "New conversation started."; };
+
+async function ask() {
+  const question = $("question").value.trim();
+  if (!question) return;
+  $("ask").disabled = true; $("status").textContent = "Working…";
+  window.speechSynthesis && speechSynthesis.cancel();
+  const t0 = performance.now();
+  try {
+    const r = await fetch("/ask", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, user: { id: $("uid").value.trim(), role: $("role").value }, conversation_id: conversation }) });
+    const d = await r.json();
+    $("result").hidden = false;
+    $("asked").textContent = "Asked: " + question;
+    $("answer").textContent = d.answer || "";
+    const badges = $("badges"); badges.innerHTML = "";
+    if (d.refused) addBadge("Declined", "refused");
+    if (d.value !== null && d.value !== undefined && d.value !== "") addBadge("Short answer: " + d.value, "value");
+    addBadge(((performance.now() - t0) / 1000).toFixed(1) + " s", "");
+    const list = $("sources"); list.innerHTML = "";
+    (d.sources || []).forEach(s => { const li = document.createElement("li"); li.textContent = s; list.appendChild(li); });
+    if (!(d.sources || []).length) { const li = document.createElement("li"); li.textContent = "No source needed for this reply."; list.appendChild(li); }
+    $("status").textContent = "";
+    if ($("speak").checked && "speechSynthesis" in window) {
+      const u = new SpeechSynthesisUtterance((d.answer || "").replace(/₹/g, "rupees ").slice(0, 900));
+      u.lang = "en-IN"; u.rate = 1.02; speechSynthesis.speak(u);
+    }
+  } catch (e) { $("status").textContent = "Could not reach the assistant: " + e.message; }
+  $("ask").disabled = false;
+}
+function addBadge(text, cls) { const s = document.createElement("span"); s.className = "badge " + cls; s.textContent = text; $("badges").appendChild(s); }
+$("ask").onclick = ask;
+$("question").addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) ask(); });
+
+// Voice in: record in the browser, transcribe on the server (Whisper). Falls back to the browser's own speech recognition.
+let recorder = null, chunks = [];
+$("mic").onclick = async () => {
+  if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recorder = new MediaRecorder(stream); chunks = [];
+    recorder.ondataavailable = e => chunks.push(e.data);
+    recorder.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      $("mic").classList.remove("rec"); $("mic").textContent = "🎤 Speak"; $("mic").setAttribute("aria-pressed", "false");
+      $("status").textContent = "Transcribing…";
+      const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+      const form = new FormData(); form.append("audio", blob, "question.webm");
+      try {
+        const r = await fetch("/listen", { method: "POST", body: form });
+        const d = await r.json();
+        if (d.text) { $("question").value = d.text; ask(); } else { $("status").textContent = "I could not hear a question. Please try again or type it."; }
+      } catch (e) { $("status").textContent = "Transcription failed: " + e.message; }
+    };
+    recorder.start();
+    $("mic").classList.add("rec"); $("mic").textContent = "■ Stop and ask"; $("mic").setAttribute("aria-pressed", "true");
+    $("status").textContent = "Listening… press Stop when you have finished.";
+  } catch (e) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { $("status").textContent = "Microphone not available: " + e.message; return; }
+    const rec = new SR(); rec.lang = "en-IN";
+    rec.onresult = ev => { $("question").value = ev.results[0][0].transcript; ask(); };
+    rec.start(); $("status").textContent = "Listening…";
+  }
+};
+</script>
+</body>
+</html>

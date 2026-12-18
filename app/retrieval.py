@@ -22,6 +22,25 @@ STOP = set("a an the of to in on at for and or is are was were be been by with f
            "claim claims policy customer".split())
 
 
+# How people say it -> how LaneSure's documents say it (hackathon/PRIMER.md, "Twelve terms", and the manual's definitions).
+THESAURUS = [
+    (r"\b(report|reporting|reported|tell|telling|inform|informing|notify|notifying|notified)\b", "intimate intimation intimated"),
+    (r"\b(excess|fixed deduction|deduction on every claim)\b", "compulsory deductible"),
+    (r"\b(write[- ]?off|written off|writes? .{0,12}off|beyond repair)\b", "constructive total loss IDV"),
+    (r"\bwear and tear\b", "depreciation"),
+    (r"\bzero dep(reciation)?\b|\bnil dep\b|\bbumper to bumper\b", "Nil Depreciation add-on"),
+    (r"\b(tow|towed|hauled|flatbed|carried to the (garage|workshop)|recovery truck)\b", "towing"),
+    (r"\b(complain|complaint|complained)\b", "grievance"),
+    (r"\b(windscreen|windshield)\b", "glass windshield"),
+    (r"\b(in-person|in person|on-site) (inspection|survey)\b", "physical survey"),
+    (r"\b(photos|pictures|photo)\b", "photographs photo assessment"),
+    (r"\b(sign off|signs off|approve|approval)\b", "approval authority approves"),
+    (r"\bbonus\b|\bNCB\b", "No Claim Bonus"),
+    (r"\b(licen[cs]e)\b", "driving licence"),
+    (r"\b(someone else|relative|family member|on (my|his|her) behalf)\b", "authorised in writing written authorisation"),
+]
+
+
 def stem(t):
     if len(t) > 5 and t.endswith("ation"):
         t = t[:-3]
@@ -146,7 +165,7 @@ class Index:
     def rewrite(self, query):
         """Put the question into the documents' own words: spell out acronyms the corpus uses (RC, NCB, IDV) and
         complete an abbreviation the corpus never uses on its own ('dep' -> 'depreciation')."""
-        extra = []
+        extra = [words for pat, words in THESAURUS if re.search(pat, query, re.I)]
         for tok in re.findall(r"\b[A-Z]{2,5}\b", query):
             if tok in self.acronyms and self.acronyms[tok].lower() not in query.lower():
                 extra.append(self.acronyms[tok])
@@ -157,7 +176,7 @@ class Index:
         return query + (" " + " ".join(extra) if extra else "")
 
     def search(self, query, role="claims_executive", versions=None, k=8, claim_no=None, types=None, mode="hybrid", expand=True,
-               plain=False, rewrite=True, also=None):
+               plain=False, rewrite=True, also=None, as_of=None):
         """Returns (in force, no effect). Each item is (chunk, why). `also` is a second wording of the question
         (the same question in the documents' vocabulary); the two rankings are fused."""
         q = self.rewrite(query) if rewrite else query
@@ -174,20 +193,21 @@ class Index:
         cands = [(self.chunks[i], score.get(i, 1.0 / (61 + n))) for n, i in enumerate(ids) if self.allowed(self.chunks[i], role, versions, claim_no, types)]
         # authority: the wording outranks the manual, the manual outranks the FAQ (Manual section 2)
         cands = sorted(cands[:80], key=lambda cs: -cs[1] * (1.0 + cs[0].authority / 150.0))
-        live = [(c, "search") for c, _ in cands if c.status == "in_force"][:k]
-        dead = [(c, "search") for c, _ in cands[:k + 8] if c.status != "in_force"][:4]
+        st = lambda c: self.R.status_on(c, as_of)[0]
+        live = [(c, "search") for c, _ in cands if st(c) == "in_force"][:k]
+        dead = [(c, "search") for c, _ in cands[:k + 8] if st(c) != "in_force"][:4]
         if rewrite:
             # a retrieved definition names the term the documents use for what the user described: search again with it
             terms = [t for t, gc in self.glossary.items() if any(gc.id == c.id for c, _ in live[:5]) and t.lower() not in query.lower()]
             if terms:
                 ids2, sc2 = self.rank(q + " " + " ".join(terms), mode)
-                extra = [self.chunks[i] for i in ids2 if self.allowed(self.chunks[i], role, versions, claim_no, types) and self.chunks[i].status == "in_force"][:4]
+                extra = [self.chunks[i] for i in ids2 if self.allowed(self.chunks[i], role, versions, claim_no, types) and st(self.chunks[i]) == "in_force"][:4]
                 have = {c.id for c, _ in live}
                 add = [(c, "search") for c in extra if c.id not in have][:3]
                 live = live[:5] + add + live[5:]
                 live = live[:k + 2]
         if expand:
-            live, dead = self.follow(live, dead, role, versions)
+            live, dead = self.follow(live, dead, role, versions, as_of=as_of)
         return live, dead
 
     # ------------------------------------------------------------ cross-references
@@ -208,7 +228,7 @@ class Index:
             return list(rec["chunks"]) if rec else []
         return []
 
-    def follow(self, live, dead, role, versions, limit=16):
+    def follow(self, live, dead, role, versions, limit=16, as_of=None):
         """Follow references from the best results to the rule in force. Each added chunk records why it was added."""
         have = {c.id for c, _ in live} | {c.id for c, _ in dead}
         added = []
@@ -217,7 +237,7 @@ class Index:
             if c.id in have or (c.restricted and role != "claims_manager") or c.doc_type in ("claim_file", "siu", "email"):
                 return
             have.add(c.id)
-            if c.status == "in_force":
+            if self.R.status_on(c, as_of)[0] == "in_force":
                 added.append((c, why))
             else:
                 dead.append((c, why))
@@ -270,19 +290,20 @@ class Index:
         return (live + added)[:limit], dead[:8]
 
 
-def render(live, dead, today, mask=None):
+def render(live, dead, today, mask=None, status_on=None):
     """The context given to the model. Three groups, each chunk with its kind and its status in plain words:
     [S] rules in force, [N] informal material that is never the rule (FAQ, brochure, sample transcripts),
     [X] documents with no effect. `mask` removes what the person asking may not see before the model reads it."""
     from corpus import TYPE_LABEL
     mask = mask or (lambda t: t)
+    note = (lambda c: status_on(c)[1]) if status_on else (lambda c: c.status_note)
     lines, sources = [], {}
     rules = [(c, w) for c, w in live if c.authority > 20]
     informal = [(c, w) for c, w in live if c.authority <= 20]
     for n, (c, why) in enumerate(rules, 1):
         sid = f"S{n}"
         sources[sid] = c
-        lines.append(f"[{sid}] {c.source}\n    kind: {TYPE_LABEL.get(c.doc_type, c.doc_type)}\n    status: IN FORCE. {c.status_note}\n    text: {mask(c.text[:1400])}")
+        lines.append(f"[{sid}] {c.source}\n    kind: {TYPE_LABEL.get(c.doc_type, c.doc_type)}\n    status: IN FORCE. {note(c)}\n    text: {mask(c.text[:1400])}")
     for n, (c, why) in enumerate(informal, 1):
         sid = f"N{n}"
         sources[sid] = c
@@ -290,5 +311,5 @@ def render(live, dead, today, mask=None):
     for n, (c, why) in enumerate(dead, 1):
         sid = f"X{n}"
         sources[sid] = c
-        lines.append(f"[{sid}] {c.source}\n    kind: {TYPE_LABEL.get(c.doc_type, c.doc_type)}\n    status: NO EFFECT, MUST NOT BE USED AS A RULE. {c.status_note}\n    text: {mask(c.text[:450])}")
+        lines.append(f"[{sid}] {c.source}\n    kind: {TYPE_LABEL.get(c.doc_type, c.doc_type)}\n    status: NO EFFECT, MUST NOT BE USED AS A RULE. {note(c)}\n    text: {mask(c.text[:450])}")
     return "\n\n".join(lines), sources
