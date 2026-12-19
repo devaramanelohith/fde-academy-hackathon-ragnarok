@@ -1,7 +1,7 @@
 # Decision log
 
 ## Decision 1: Retrieval decides "which rule is in force", not only "which text is similar"
-- **Context:** The data room is small (107 files, 733 chunks) but full of conflicts: three wording versions that differ in four places, a circular that raises a limit and another that withdraws it, a proposed endorsement next to an approved one, a draft v6 in an archive, another insurer's wording with look-alike clause numbers.
+- **Context:** The data room is small (107 files, 735 chunks) but full of conflicts: three wording versions that differ in four places, a circular that raises a limit and another that withdraws it, a proposed endorsement next to an approved one, a draft v6 in an archive, another insurer's wording with look-alike clause numbers.
 - **Options:** (a) plain top-k similarity search over everything; (b) filter by folder or file name; (c) classify every document from its own text and give each chunk a status, an authority rank, effective dates and a scope, then filter and rank on those.
 - **Chosen because:** (c). Plain similarity returns the v3, v4 and v5 copies of a clause side by side and cannot know which governs. The Motor Claims Manual, section 2, states the precedence rules, so we encode exactly those: wording over manual, circular in force over SOP, later circular over earlier, drafts, tracked changes, archives and other insurers never.
 - **Trade-off:** More ingestion code, and the classifier depends on documents saying what they are in their header.
