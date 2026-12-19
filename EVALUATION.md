@@ -55,7 +55,7 @@ The recording, the field note, the chat screenshot and the letter are documents 
 
 **One failure found and fixed.** "I have lost my RC book. What can I give LaneSure instead?" The deciding clause (manual section 3.4) says "Registration Certificate" and never "RC book", and both BM25 and embeddings missed it; the top result was the brochure. The fix is general: the index builds an acronym table from the corpus itself (RC → Registration Certificate, NCB → No Claim Bonus, IDV → Insured Declared Value) and expands the question with it. Section 3.4 is now in the top 5.
 
-## Your own tests
+## Our own tests
 
 `eval/questions.jsonl` and `eval/key.jsonl` hold **54 questions of our own** in the scorer's format, about claims and garages the scenarios never mention. The expected answers were taken independently: amounts from the `payable_amount` already recorded in the claims table, counts from direct SQL, garage dates from the bulletins by hand. They were chosen to test the kind of question, not the wording:
 
@@ -75,9 +75,9 @@ Run them with:
 python eval/run_local.py eval/questions.jsonl eval/answers.jsonl && python tools/score.py --key eval/key.jsonl --answers eval/answers.jsonl
 ```
 
-## One improvement you measured
+## Improvements measured, step by step
 
-| What you changed | Points before | Points after | Kept? |
+| What changed | Points before | Points after | Kept? |
 |---|---|---|---|
 | Database layer, calculator, access control and refusals, with no model at all | 0 (the starter never cites the right source) | 50 | Yes |
 | Retrieval with metadata and a model that must cite numbered sources | 50 | 94 | Yes |
@@ -85,7 +85,7 @@ python eval/run_local.py eval/questions.jsonl eval/answers.jsonl && python tools
 | Cut-off model replies rejected; odometer and time of loss read off the claim file in code | 106 | 110 | Yes |
 | Every question reworded by a small model before retrieval | 110 | 110, but recall at 1 fell from 57% to 50% and each answer cost one more call | No (retry only) |
 
-## Anything else you measured (optional)
+## Other measurements
 
 - **The calculator against records.** `app/calc.py` reproduces the recorded `payable_amount` of all 815 approved and settled claims to the rupee, using only rates parsed from the wordings. It also flags 37 claims where Nil Depreciation was sold on a car older than add-on clause N4 allows.
 - **Answer time.** 29 of the 53 scenario questions are answered in code in under 10 milliseconds. The other 24 call a model: median 1.8 seconds, slowest 19 seconds on the run recorded here; in a rate-limited burst the wait for a strong model can take an answer to 35 seconds, inside the brief's 60.
