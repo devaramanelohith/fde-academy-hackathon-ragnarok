@@ -7,7 +7,7 @@ An assistant for LaneSure's claims desk: customers, claims executives and claims
 | | |
 |---|---|
 | Live assistant | `POST` https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/ask · [open the workspace](https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/) · [API docs](https://lohithds12--fde-academy-hackathon-ragnarok-web.us-east.modal.run/docs) |
-| Video walkthrough | [link, 8 to 10 minutes] |
+| Video walkthrough | [Watch the walkthrough on Google Drive](https://drive.google.com/file/d/1zXtgfBINPS9ZC-Oko-Qt8ENCD0PgPduh/view?usp=sharing) |
 | Team | Lohith Devaramane ([@devaramanelohith](https://github.com/devaramanelohith)) |
 
 ## What it does
